@@ -9,8 +9,3 @@ Webapp til iPhone og PC til plantegninger på besigtigelser: sager med skadesopl
 2. Tryk på Del → "Føj til hjemmeskærm".
 3. Åbn appen fra hjemmeskærmen og vælg en kode (mindst 6 cifre). Koden kan ikke nulstilles.
 
-## Brug på PC
-Åbn samme adresse i Chrome eller Edge. Sager flyttes mellem iPhone og PC med "Send sagen som låst fil" (adgangskode på mindst 8 tegn) og hentes med "+" → "Hent låst fil".
-
-## Opdatering
-Når filerne ændres, skal `VERSION` i `sw.js` sættes op, så iPhone henter den nye version. Luk appen helt og åbn den igen.
