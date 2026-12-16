@@ -1,8 +1,13 @@
 <!doctype html>
 <!--
   Plantegning – webapp til besigtigelser
-  Version 2.0.1 (16.12.2026)
+  Version 2.0.2 (16.12.2026)
   Ændringslog:
+  2.0.2  Ingen nummer-cirkler på farvede vægge (de står med farve i skadeslisten).
+         Efter du har tegnet en væg eller et rum, skifter appen selv til "Vælg".
+         Flere markerede stykker på samme væg (fx rødt og gult).
+         Mål-tekster lægges, så de ikke står oven i hinanden.
+         Rum klikker sammen og deler væg i stedet for at overlappe.
   2.0.1  Ting kan trækkes rundt i alle værktøjer (ikke kun "Vælg").
          Tegningen kan flyttes med højre/midterste musetast eller mellemrum+træk.
          Markeringer er mindre og viser deres tekst under cirklen.
@@ -294,7 +299,7 @@ svg{display:block}
 <div class="toast" id="toast"></div>
 <script>
 'use strict';
-const VERSION = '2.0.1';
+const VERSION = '2.0.2';
 const WALL = 10;          // vægtykkelse (cm)
 const DEF_H = 250;        // standard rumhøjde (cm)
 const ICONS = {
@@ -626,7 +631,7 @@ function renderSag() {
     </div>
     <div class="group-h">Etager</div>
     <div class="group">
-      ${fl.map((f, i) => { const n = f.rooms.length, mk = f.marks.length + f.areas.length + f.rooms.reduce((a, r) => a + Object.keys(r.wallMarks || {}).length, 0) + f.walls.filter(w => w.mark).length;
+      ${fl.map((f, i) => { const n = f.rooms.length, mk = f.marks.length + f.areas.length + f.rooms.reduce((a, r) => a + Object.keys(r.wallMarks || {}).length, 0) + f.walls.reduce((a, w) => a + Object.keys(fwMarks(w)).length, 0);
         return `<button class="row tap" data-floor="${i}"><span class="ibox" style="background:#5856d6">${ico('LAYERS')}</span><span class="grow"><span class="t">${esc(f.name)}</span><span class="s" style="display:block">${n} rum · ${mk} markeringer</span></span>${ico('CHEV')}</button>`; }).join('')}
       <button class="row tap link" id="addFloor">${ico('PLUS')}Tilføj etage</button>
     </div>
@@ -869,6 +874,20 @@ function toLocal(r, wx, wy) {  // verden -> rummets lokale punkt
 }
 // Markeret stykke af en væg: [fra, til] i cm fra væggens start
 function segOf(mk, L) { const a = Math.max(0, Math.min(L, mk.from || 0)), b = mk.len == null ? L : Math.max(a, Math.min(L, a + mk.len)); return [a, b]; }
+// Flere stykker pr. væg: rumvægge har nøgler 'A', 'A2', 'A3' …; frie vægge har w.marks {'1': …, '2': …}
+function fwMarks(w) { if (w.mark) { w.marks = w.marks || {}; let i = 1; while (w.marks[i]) i++; w.marks[i] = w.mark; } if ('mark' in w) delete w.mark; return w.marks || (w.marks = {}); }
+function mkObj(ref, kind) { return kind === 'wall' ? fwMarks(ref) : (ref.wallMarks || (ref.wallMarks = {})); }
+function marksOn(ref, kind, wl) { return kind === 'wall' ? Object.entries(fwMarks(ref)) : Object.entries(ref.wallMarks || {}).filter(([k]) => k[0] === wl); }
+function markAt(ref, kind, wl, t, L) { for (const [k, mk] of marksOn(ref, kind, wl)) { const [a, b] = segOf(mk, L); if (t >= a - 8 && t <= b + 8) return k; } return null; }
+function newKey(ref, kind, wl) { const o = mkObj(ref, kind); if (kind === 'wall') { let i = 1; while (o[i]) i++; return String(i); } if (!o[wl]) return wl; let i = 2; while (o[wl + i]) i++; return wl + i; }
+// Mål-tekster må ikke ligge oven i hinanden: hver tekst prøver flere pladser og springes over, hvis alle er optaget
+let LBL = null;
+function lblBox(x, y, bw, bh) { const b = { x: x - bw / 2, y: y - bh / 2, w: bw, h: bh }; if (LBL && LBL.some(o => b.x < o.x + o.w && b.x + b.w > o.x && b.y < o.y + o.h && b.y + b.h > o.y)) return false; if (LBL) LBL.push(b); return true; }
+function placeLbl(ctx, cands, ang, text, fs) {
+  const w = ctx.measureText(text).width + 6, h = fs + 4, c = Math.abs(Math.cos(ang)), s = Math.abs(Math.sin(ang));
+  for (const p of cands) if (lblBox(p.x, p.y, c * w + s * h, s * w + c * h)) { ctx.save(); ctx.translate(p.x, p.y); ctx.rotate(ang); ctx.fillText(text, 0, 0); ctx.restore(); return true; }
+  return false;
+}
 function isPart(mk, L) { const [a, b] = segOf(mk, L); return a > .5 || b < L - .5; }
 function wallGeom(r, w) {
   switch (w) {
@@ -1000,7 +1019,7 @@ function drawRoom(ctx, r, v, col, opt = {}) {
   poly([[-h, -h], [r.w + h, -h], [r.w + h, r.l + h], [-h, r.l + h]]); ctx.lineJoin = 'miter'; ctx.lineWidth = lw; ctx.strokeStyle = opt.selected ? col.sel : col.wall; ctx.stroke();
   // Farvede vægge
   for (const [wl, mk] of Object.entries(r.wallMarks || {})) {
-    const g = wallGeom(r, wl), [s0, s1] = segOf(mk, g.L), a = P(g.s[0] + g.u[0] * s0 + g.out[0] * h, g.s[1] + g.u[1] * s0 + g.out[1] * h), b = P(g.s[0] + g.u[0] * s1 + g.out[0] * h, g.s[1] + g.u[1] * s1 + g.out[1] * h);
+    const g = wallGeom(r, wl[0]), [s0, s1] = segOf(mk, g.L), a = P(g.s[0] + g.u[0] * s0 + g.out[0] * h, g.s[1] + g.u[1] * s0 + g.out[1] * h), b = P(g.s[0] + g.u[0] * s1 + g.out[0] * h, g.s[1] + g.u[1] * s1 + g.out[1] * h);
     ctx.beginPath(); ctx.moveTo(a.x, a.y); ctx.lineTo(b.x, b.y); ctx.lineWidth = lw + 1; ctx.strokeStyle = mk.color; ctx.lineCap = 'butt'; ctx.stroke();
   }
   if (opt.selWall) {
@@ -1016,11 +1035,12 @@ function drawRoom(ctx, r, v, col, opt = {}) {
   ctx.font = `500 ${fs}px ${FONT}`; ctx.fillStyle = col.dim; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
   for (const w of opt.allDims ? ['A', 'B', 'C', 'D'] : ['A', 'D']) {
     const g = wallGeom(r, w), off = opt.allDims ? t + fs * 1.1 / v.s : -(fs * 1.1 / v.s);
-    const mid = P(g.s[0] + g.u[0] * g.L / 2 + g.out[0] * off, g.s[1] + g.u[1] * g.L / 2 + g.out[1] * off);
+    const at = (q, o2) => P(g.s[0] + g.u[0] * g.L * q + g.out[0] * o2, g.s[1] + g.u[1] * g.L * q + g.out[1] * o2), o3 = off + Math.sign(off) * fs * 1.2 / v.s;
     const e1 = P(g.s[0], g.s[1]), e2 = P(g.s[0] + g.u[0] * g.L, g.s[1] + g.u[1] * g.L);
     if (Math.hypot(e2.x - e1.x, e2.y - e1.y) < fs * 3.4) continue;
     let ang = Math.atan2(e2.y - e1.y, e2.x - e1.x); if (ang > Math.PI / 2 + .01) ang -= Math.PI; if (ang < -Math.PI / 2 + .01) ang += Math.PI;
-    ctx.save(); ctx.translate(mid.x, mid.y); ctx.rotate(ang); ctx.fillText((opt.letters ? w + ': ' : '') + m(g.L) + ' m', 0, 0); ctx.restore();
+    const oo = WALL + fs * 1.1 / v.s;
+    placeLbl(ctx, [at(.5, off), at(.3, off), at(.7, off), at(.5, o3), at(.5, oo), at(.3, oo), at(.7, oo), at(.2, off), at(.8, off)], ang, (opt.letters ? w + ': ' : '') + m(g.L) + ' m', fs);
   }
   if (opt.label !== false) {
     const c = P(r.w / 2, r.l / 2), f = foot(r), maxW = Math.min(f.w, f.h) * v.s;
@@ -1032,15 +1052,17 @@ function drawRoom(ctx, r, v, col, opt = {}) {
 function drawWall(ctx, w, v, col, opt = {}) {
   const S = (x, y) => ({ x: x * v.s + v.ox, y: y * v.s + v.oy });
   const a = S(w.x1, w.y1), b = S(w.x2, w.y2), lw = Math.max(2.5, WALL * v.s);
-  ctx.beginPath(); ctx.moveTo(a.x, a.y); ctx.lineTo(b.x, b.y); ctx.lineCap = 'square'; ctx.lineWidth = lw; ctx.strokeStyle = opt.selected ? col.sel : (w.mark && !isPart(w.mark, wlen(w)) ? w.mark.color : col.wall); ctx.stroke(); ctx.lineCap = 'butt';
+  ctx.beginPath(); ctx.moveTo(a.x, a.y); ctx.lineTo(b.x, b.y); ctx.lineCap = 'square'; ctx.lineWidth = lw; const wm = Object.values(fwMarks(w)), whole = wm.find(k => !isPart(k, wlen(w)));
+  ctx.strokeStyle = opt.selected ? col.sel : (whole ? whole.color : col.wall); ctx.stroke(); ctx.lineCap = 'butt';
   const L = wlen(w) || 1, ux = (w.x2 - w.x1) / L, uy = (w.y2 - w.y1) / L, nx = -uy, ny = ux;
-  if (w.mark && isPart(w.mark, L)) { const [s0, s1] = segOf(w.mark, L), p = S(w.x1 + ux * s0, w.y1 + uy * s0), q = S(w.x1 + ux * s1, w.y1 + uy * s1); ctx.beginPath(); ctx.moveTo(p.x, p.y); ctx.lineTo(q.x, q.y); ctx.lineWidth = lw + 1; ctx.strokeStyle = w.mark.color; ctx.stroke(); }
+  for (const mk of wm) if (isPart(mk, L)) { const [s0, s1] = segOf(mk, L), p = S(w.x1 + ux * s0, w.y1 + uy * s0), q = S(w.x1 + ux * s1, w.y1 + uy * s1); ctx.beginPath(); ctx.moveTo(p.x, p.y); ctx.lineTo(q.x, q.y); ctx.lineWidth = lw + 1; ctx.strokeStyle = mk.color; ctx.stroke(); }
   for (const o of w.openings || []) drawOpening(ctx, (d, k) => S(w.x1 + ux * d + nx * (k - WALL / 2), w.y1 + uy * d + ny * (k - WALL / 2)), o, WALL, lw, col, v.s);
   // Længde
-  const fs = opt.fs || 12, mid = S((w.x1 + w.x2) / 2 + nx * (WALL + fs * 1.1 / v.s), (w.y1 + w.y2) / 2 + ny * (WALL + fs * 1.1 / v.s));
+  const fs = opt.fs || 12, d0 = WALL + fs * 1.1 / v.s, at = (q, k) => S(w.x1 + ux * L * q + nx * k, w.y1 + uy * L * q + ny * k);
   if (L * v.s > fs * 3.4) {
     let ang = Math.atan2(uy, ux); if (ang > Math.PI / 2 + .01) ang -= Math.PI; if (ang < -Math.PI / 2 + .01) ang += Math.PI;
-    ctx.save(); ctx.translate(mid.x, mid.y); ctx.rotate(ang); ctx.font = `500 ${fs}px ${FONT}`; ctx.fillStyle = col.dim; ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.fillText(m(L) + ' m', 0, 0); ctx.restore();
+    ctx.font = `500 ${fs}px ${FONT}`; ctx.fillStyle = col.dim; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+    placeLbl(ctx, [at(.5, d0), at(.5, -d0), at(.3, d0), at(.7, d0), at(.3, -d0), at(.7, -d0)], ang, m(L) + ' m', fs);
   }
   if (opt.selected) for (const p of [a, b]) { ctx.beginPath(); ctx.arc(p.x, p.y, 8, 0, 7); ctx.fillStyle = '#fff'; ctx.fill(); ctx.lineWidth = 3; ctx.strokeStyle = col.sel; ctx.stroke(); }
 }
@@ -1083,28 +1105,32 @@ function damageList(s) {
   const out = [], photos = [];
   s.floors.forEach((f, fi) => {
     for (const a of f.areas) { const r = roomAtPoint(f, a.x + a.w / 2, a.y + a.h / 2); out.push({ c: a.c, fi, f, kind: 'area', ref: a, key: a.id, color: a.color, room: r?.name || '', desc: (s.legend[a.color] || 'Markering') + ' på gulv', size: m2v(a.w * a.h) + ' m²', area: a.w * a.h, surf: 'gulv', note: a.note }); }
-    for (const r of f.rooms) for (const [wl, mk] of Object.entries(r.wallMarks || {})) { const [s0, s1] = segOf(mk, wallLen(r, wl)), L = s1 - s0, hh = mk.h || r.h || DEF_H; out.push({ c: mk.c, fi, f, kind: 'roomwall', ref: r, wl, key: r.id + ':' + wl, color: mk.color, room: r.name, desc: (s.legend[mk.color] || 'Markering') + ' i væg ' + wl, size: `${m(L)} × ${m(hh)} m = ${m2v(L * hh)} m²`, area: L * hh, surf: 'væg', note: mk.note }); }
-    for (const w of f.walls) if (w.mark) { const [s0, s1] = segOf(w.mark, wlen(w)), L = s1 - s0, hh = w.mark.h || DEF_H, r = roomAtPoint(f, (w.x1 + w.x2) / 2, (w.y1 + w.y2) / 2); out.push({ c: w.mark.c, fi, f, kind: 'wall', ref: w, key: w.id, color: w.mark.color, room: r?.name || '', desc: (s.legend[w.mark.color] || 'Markering') + ' på væg', size: `${m(L)} × ${m(hh)} m = ${m2v(L * hh)} m²`, area: L * hh, surf: 'væg', note: w.mark.note }); }
+    for (const r of f.rooms) for (const [wl, mk] of Object.entries(r.wallMarks || {})) { const [s0, s1] = segOf(mk, wallLen(r, wl[0])), L = s1 - s0, hh = mk.h || r.h || DEF_H; out.push({ c: mk.c, fi, f, kind: 'roomwall', ref: r, wl: wl[0], mk: wl, key: r.id + ':' + wl, color: mk.color, room: r.name, desc: (s.legend[mk.color] || 'Markering') + ' i væg ' + wl[0], size: `${m(L)} × ${m(hh)} m = ${m2v(L * hh)} m²`, area: L * hh, surf: 'væg', note: mk.note }); }
+    for (const w of f.walls) for (const [k, mk] of Object.entries(fwMarks(w))) { const [s0, s1] = segOf(mk, wlen(w)), L = s1 - s0, hh = mk.h || DEF_H, r = roomAtPoint(f, (w.x1 + w.x2) / 2, (w.y1 + w.y2) / 2); out.push({ c: mk.c, fi, f, kind: 'wall', ref: w, mk: k, key: w.id + ':' + k, color: mk.color, room: r?.name || '', desc: (s.legend[mk.color] || 'Markering') + ' på væg', size: `${m(L)} × ${m(hh)} m = ${m2v(L * hh)} m²`, area: L * hh, surf: 'væg', note: mk.note }); }
     for (const k of f.marks) { const r = roomAtPoint(f, k.x, k.y); if (k.type === 'photo') photos.push({ c: k.c, fi, f, ref: k, key: k.id, room: r?.name || '' }); else out.push({ c: k.c, fi, f, kind: 'mark', ref: k, key: k.id, color: k.type === 'moist' ? moistColor(k.value) : MARKS[k.type][1], room: r?.name || '', desc: MARKS[k.type][0] + (k.type === 'moist' ? '' : ''), size: k.type === 'moist' ? String(k.value).replace('.', ',') + ' %' : '', note: k.note }); }
   });
-  out.sort((a, b) => a.c - b.c).forEach((e, i) => e.n = i + 1);
+  // Farvede vægge får ikke nummer (de står kun med farve i listen, sidst)
+  const isW = e => e.kind === 'wall' || e.kind === 'roomwall';
+  out.sort((a, b) => (isW(a) - isW(b)) || a.c - b.c); let n = 0; out.forEach(e => e.n = isW(e) ? '' : ++n);
   photos.sort((a, b) => a.c - b.c).forEach((e, i) => e.n = 'F' + (i + 1));
   const map = new Map(); for (const e of [...out, ...photos]) map.set(e.key, e.n);
   return { list: out, photos, map };
 }
 function drawFloor(ctx, f, v, col, opt = {}) {
-  const dl = damageList(sag), sel = opt.sel || {};
+  const dl = damageList(sag), sel = opt.sel || {}; LBL = [];
   for (const r of f.rooms) drawRoom(ctx, r, v, col, { selected: sel.ref === r && sel.kind === 'room' });
   for (const a of f.areas) drawArea(ctx, a, v, col, sel.ref === a);
   for (const it of f.items) drawItem(ctx, it, v, col, sel.ref === it);
+  // Pladser som mål-tekster skal undgå: inventar og rumnavne
+  for (const it of f.items) { const a = (it.rot || 0) % 180 === 90; LBL.push({ x: (it.x - (a ? it.d : it.w) / 2) * v.s + v.ox, y: (it.y - (a ? it.w : it.d) / 2) * v.s + v.oy, w: (a ? it.d : it.w) * v.s, h: (a ? it.w : it.d) * v.s }); }
+  for (const r of f.rooms) { const ft = foot(r), nfs = Math.max(9, Math.min(opt.nameFs || 15, Math.min(ft.w, ft.h) * v.s / 5)), bw = Math.min(ft.w * v.s - 8, r.name.length * nfs * .62 + 8), bh = nfs * 2.6; LBL.push({ x: (ft.x + ft.w / 2) * v.s + v.ox - bw / 2, y: (ft.y + ft.h / 2) * v.s + v.oy - bh / 2, w: bw, h: bh }); }
   for (const r of f.rooms) drawRoom(ctx, r, v, col, { layer: 'top', fs: opt.fs, nameFs: opt.nameFs, selected: sel.ref === r && sel.kind === 'room', selWall: sel.ref === r && sel.kind === 'roomwall' ? sel.wl : null });
   for (const w of f.walls) drawWall(ctx, w, v, col, { selected: sel.ref === w, fs: opt.fs });
   const fs = opt.fs || 12;
   // Numre på farvede flader og vægge
   for (const a of f.areas) { const n = dl.map.get(a.id); badge(ctx, (a.x + a.w / 2) * v.s + v.ox, (a.y + a.h / 2) * v.s + v.oy, `${n} · ${m2v(a.w * a.h)} m²`, a.color, fs); }
-  for (const r of f.rooms) for (const [wl, mk] of Object.entries(r.wallMarks || {})) { const g = wallGeom(r, wl), [s0, s1] = segOf(mk, g.L), mid = (s0 + s1) / 2, p = rp(r, g.s[0] + g.u[0] * mid - g.out[0] * 22, g.s[1] + g.u[1] * mid - g.out[1] * 22); badge(ctx, p.x * v.s + v.ox, p.y * v.s + v.oy, String(dl.map.get(r.id + ':' + wl)), mk.color, fs); }
-  for (const w of f.walls) if (w.mark) { const L = wlen(w) || 1, [s0, s1] = segOf(w.mark, L), t = (s0 + s1) / 2 / L; badge(ctx, (w.x1 + (w.x2 - w.x1) * t) * v.s + v.ox, (w.y1 + (w.y2 - w.y1) * t) * v.s + v.oy, String(dl.map.get(w.id)), w.mark.color, fs); }
   for (const k of f.marks) drawMark(ctx, k, v, col, dl.map.get(k.id), sel.ref === k, fs);
+  LBL = null;
 }
 function drawGrid(ctx, v, W, H, col) {
   for (const [step, c] of [[50, col.grid], [100, col.grid2]]) {
@@ -1256,6 +1282,8 @@ function nearestWall(wx, wy, px = 30) {
   for (const w of f.walls) { const q = segDist(wx, wy, w.x1, w.y1, w.x2, w.y2); if (q.d < bd) { bd = q.d; best = { wall: w, t: q.t * wlen(w), L: wlen(w) }; } }
   return best;
 }
+// Hvilket markeret stykke ligger under fingeren?
+function tapKey(h, w) { const g = wallEnds(h.kind === 'wall' ? { wall: h.ref } : { room: h.ref, wl: h.wl }), t = segDist(w.x, w.y, g.a.x, g.a.y, g.b.x, g.b.y).t * g.L; return markAt(h.ref, h.kind, h.wl, t, g.L); }
 function wallEnds(nw) {
   if (nw.wall) { const w = nw.wall; return { a: { x: w.x1, y: w.y1 }, b: { x: w.x2, y: w.y2 }, L: wlen(w) }; }
   const g = wallGeom(nw.room, nw.wl); return { a: rp(nw.room, g.s[0], g.s[1]), b: rp(nw.room, g.s[0] + g.u[0] * g.L, g.s[1] + g.u[1] * g.L), L: g.L };
@@ -1329,13 +1357,17 @@ function endPtr(e) {
   if (placing && !gest.moved) { place(w); gest = null; return; }
   if (draft) {
     const d = draft; draft = null;
-    if (d.type === 'wall' && Math.hypot(d.x2 - d.x1, d.y2 - d.y1) >= 20) { snapUndo(); const wl = { id: uid(), x1: d.x1, y1: d.y1, x2: d.x2, y2: d.y2, openings: [], mark: null, c: Date.now() }; f.walls.push(wl); sel = { kind: 'wall', ref: wl }; }
-    if (d.type === 'room' && d.w >= 50 && d.h >= 50) { snapUndo(); const r = addRoomAt({ x: d.x, y: d.y }, d.w, d.h); sel = { kind: 'room', ref: r }; }
+    if (d.type === 'wall' && Math.hypot(d.x2 - d.x1, d.y2 - d.y1) >= 20) { snapUndo(); const wl = { id: uid(), x1: d.x1, y1: d.y1, x2: d.x2, y2: d.y2, openings: [], mark: null, c: Date.now() }; f.walls.push(wl); sel = { kind: 'wall', ref: wl }; tool = 'select'; }
+    if (d.type === 'room' && d.w >= 50 && d.h >= 50) { snapUndo(); const r = addRoomAt({ x: d.x, y: d.y }, d.w, d.h); moveRoom(r, r.x, r.y); settleRoom(r); sel = { kind: 'room', ref: r }; tool = 'select'; }
     if (d.type === 'wseg' && Math.abs(d.t1 - d.t0) >= 10) {
       snapUndo(); const a = Math.max(0, Math.min(d.t0, d.t1)), b = Math.min(d.g.L, Math.max(d.t0, d.t1)), whole = a <= 5 && b >= d.g.L - 5;
-      const nw = d.nw, cur = nw.wall ? nw.wall.mark : nw.room.wallMarks[nw.wl], mk = { ...(cur || { h: null, note: '', c: Date.now() }), color: paintColor };
+      const nw = d.nw, ref = nw.wall || nw.room, kind = nw.wall ? 'wall' : 'roomwall', o = mkObj(ref, kind);
+      // stykker der overlapper det nye erstattes; andre stykker på væggen bevares
+      const over = marksOn(ref, kind, nw.wl).filter(([, mk]) => { const [x, y] = segOf(mk, d.g.L); return x < b - 1 && y > a + 1; }).map(([k]) => k);
+      const key = over[0] || newKey(ref, kind, nw.wl), mk = { ...(o[key] || { h: null, note: '', c: Date.now() }), color: paintColor };
+      for (const k of over.slice(1)) delete o[k];
       delete mk.from; delete mk.len; if (!whole) { mk.from = a; mk.len = b - a; }
-      if (nw.wall) { nw.wall.mark = mk; sel = { kind: 'wall', ref: nw.wall }; } else { nw.room.wallMarks[nw.wl] = mk; sel = { kind: 'roomwall', ref: nw.room, wl: nw.wl }; }
+      o[key] = mk; sel = nw.wall ? { kind: 'wall', ref, mk: key } : { kind: 'roomwall', ref, wl: nw.wl, mk: key };
     }
     if (d.type === 'area' && d.w >= 10 && d.h >= 10) { snapUndo(); const a = { id: uid(), x: d.x, y: d.y, w: d.w, h: d.h, color: paintColor, note: '', c: Date.now() }; f.areas.push(a); sel = { kind: 'area', ref: a }; }
     gest = null; changed(); renderPlanUI(); return;
@@ -1344,12 +1376,16 @@ function endPtr(e) {
     const h = hitTest(p.x, p.y);
     if (tool === 'paint' && h && (h.kind === 'roomwall' || h.kind === 'wall' || h.kind === 'area')) {
       snapUndo();
-      if (h.kind === 'roomwall') { const cur = h.ref.wallMarks[h.wl]; if (cur && cur.color === paintColor) delete h.ref.wallMarks[h.wl]; else h.ref.wallMarks[h.wl] = { ...(cur || { h: null, note: '', c: Date.now() }), color: paintColor }; }
-      else if (h.kind === 'wall') { const cur = h.ref.mark; h.ref.mark = cur && cur.color === paintColor ? null : { ...(cur || { h: null, note: '', c: Date.now() }), color: paintColor }; }
-      else h.ref.color = paintColor;
+      if (h.kind === 'area') h.ref.color = paintColor;
+      else {
+        const o = mkObj(h.ref, h.kind), k = tapKey(h, w);
+        if (k) { if (o[k].color === paintColor) { delete o[k]; h.mk = null; } else { o[k].color = paintColor; h.mk = k; } }
+        else if (!marksOn(h.ref, h.kind, h.wl).length) { h.mk = newKey(h.ref, h.kind, h.wl); o[h.mk] = { h: null, note: '', c: Date.now(), color: paintColor }; }
+        else toast('Træk langs væggen for at markere endnu et stykke');
+      }
       sel = h; changed(); renderPlanUI();
-    } else { sel = h; renderPlanUI(); drawPlan(); }
-  } else if (gest.hit) { changed(); showInspector(); }
+    } else { if (h && (h.kind === 'wall' || h.kind === 'roomwall')) h.mk = tapKey(h, w); sel = h; renderPlanUI(); drawPlan(); }
+  } else if (gest.hit) { if (gest.hit.kind === 'room' || gest.hit.kind === 'roomwall') settleRoom(gest.hit.ref); changed(); showInspector(); drawPlan(); }
   gest = null;
 }
 cv.addEventListener('pointerup', endPtr); cv.addEventListener('pointercancel', endPtr);
@@ -1374,13 +1410,29 @@ document.addEventListener('keydown', e => {
   else if (e.key.toLowerCase() === 'r' && sel) rotateSel();
 });
 function moveRoom(r, x, y) {
-  const f = foot(r), th = 14 / view.s; let bx = Math.round(x / 5) * 5, by = Math.round(y / 5) * 5, dxB = th, dyB = th;
+  const f = foot(r), th = 24 / view.s; let bx = Math.round(x / 5) * 5, by = Math.round(y / 5) * 5, dxB = th, dyB = th;
   for (const o of curFloor().rooms) {
     if (o === r) continue; const g = foot(o);
     for (const cx of [g.x + g.w + WALL, g.x - WALL - f.w, g.x, g.x + g.w - f.w]) if (Math.abs(x - cx) < dxB) { dxB = Math.abs(x - cx); bx = cx; }
     for (const cy of [g.y + g.h + WALL, g.y - WALL - f.h, g.y, g.y + g.h - f.h]) if (Math.abs(y - cy) < dyB) { dyB = Math.abs(y - cy); by = cy; }
   }
   r.x = bx; r.y = by;
+}
+// Skubber et rum fri af andre rum, så de deler væg i stedet for at overlappe (rum helt inde i et andet får lov at blive)
+function settleRoom(r) {
+  for (let pass = 0; pass < 3; pass++) {
+    let moved = false;
+    for (const o of curFloor().rooms) {
+      if (o === r) continue; const a = foot(r), b = foot(o);
+      const ox = Math.min(a.x + a.w + WALL, b.x + b.w + WALL) - Math.max(a.x, b.x), oy = Math.min(a.y + a.h + WALL, b.y + b.h + WALL) - Math.max(a.y, b.y);
+      if (ox <= 1 || oy <= 1) continue;
+      const inside = (p, q) => p.x >= q.x && p.y >= q.y && p.x + p.w <= q.x + q.w && p.y + p.h <= q.y + q.h;
+      if (inside(a, b) || inside(b, a)) continue;
+      const opts = [[b.x - WALL - a.w - a.x, 0], [b.x + b.w + WALL - a.x, 0], [0, b.y - WALL - a.h - a.y], [0, b.y + b.h + WALL - a.y]];
+      opts.sort((p, q) => Math.hypot(...p) - Math.hypot(...q)); r.x += opts[0][0]; r.y += opts[0][1]; moved = true;
+    }
+    if (!moved) break;
+  }
 }
 
 /* ================= Indsæt ================= */
@@ -1452,7 +1504,7 @@ function deleteSel() {
   const r = sel.ref;
   switch (sel.kind) {
     case 'room': f.rooms = f.rooms.filter(x => x !== r); break;
-    case 'roomwall': delete r.wallMarks[sel.wl]; break;
+    case 'roomwall': if (sel.mk) delete r.wallMarks[sel.mk]; else for (const [k] of marksOn(r, 'roomwall', sel.wl)) delete r.wallMarks[k]; break;
     case 'wall': f.walls = f.walls.filter(x => x !== r); break;
     case 'item': f.items = f.items.filter(x => x !== r); break;
     case 'mark': f.marks = f.marks.filter(x => x !== r); break;
@@ -1507,26 +1559,26 @@ function showInspector() {
       after = () => { $('#iEdit').onclick = () => { room = r; renderRoom(); push('scrRoom'); }; $('#iRot').onclick = rotateSel; };
       break;
     case 'roomwall': {
-      const L = wallLen(r, sel.wl), mk = r.wallMarks[sel.wl];
-      h = head(`Væg ${sel.wl} · ${esc(r.name)}`, mk ? `Nr. ${dl.map.get(r.id + ':' + sel.wl)}` : 'Tryk på en farve for at markere væggen') +
+      const L = wallLen(r, sel.wl), all = marksOn(r, 'roomwall', sel.wl), key = sel.mk && r.wallMarks[sel.mk] ? sel.mk : all[0]?.[0], mk = key ? r.wallMarks[key] : null; sel.mk = key;
+      h = head(`Væg ${sel.wl} · ${esc(r.name)}`, mk ? (all.length > 1 ? `Markeret stykke (${all.findIndex(e => e[0] === key) + 1} af ${all.length})` : 'Markeret væg') : 'Tryk på en farve for at markere væggen') +
         `<div class="fr"><label>Længde</label><input id="iLen" inputmode="decimal" value="${m(L)}"><span class="is">m</span></div>` + (mk ? `<div class="fr"><label>Stykke</label><input id="iFrom" inputmode="decimal" value="${m(segOf(mk, L)[0])}"><span class="is">til</span><input id="iTo" inputmode="decimal" value="${m(segOf(mk, L)[1])}"><span class="is">m</span></div><div class="fr"><button class="ib" id="iWhole">Hele væggen</button><span class="is">Målt fra væggens start. Træk langs væggen med Farve for at markere et stykke.</span></div>` : '') +
         (mk ? colorBlock(mk, null, true, true, r.h || DEF_H, segLen(mk, L)) : `<div class="fr">${PALETTE.map(c => `<button class="sw" data-new="${c}" style="background:${c}" aria-label="Farve"></button>`).join('')}</div>`);
       after = () => {
         $('#iLen').onchange = () => { const v = parseM($('#iLen').value); if (v >= 20) { snapUndo(); r[(sel.wl === 'A' || sel.wl === 'C') ? 'w' : 'l'] = v; clampOpenings(r); changed(); } showInspector(); };
-        $$('#insp [data-new]').forEach(b => b.onclick = () => { snapUndo(); r.wallMarks[sel.wl] = { color: b.dataset.new, h: null, note: '', c: Date.now() }; changed(); showInspector(); });
-        if (mk) { bindColor(mk, () => delete r.wallMarks[sel.wl], r.h || DEF_H, segLen(mk, L)); bindSeg(mk, L); }
+        $$('#insp [data-new]').forEach(b => b.onclick = () => { snapUndo(); sel.mk = newKey(r, 'roomwall', sel.wl); r.wallMarks[sel.mk] = { color: b.dataset.new, h: null, note: '', c: Date.now() }; changed(); showInspector(); });
+        if (mk) { bindColor(mk, () => { delete r.wallMarks[key]; sel.mk = null; }, r.h || DEF_H, segLen(mk, L)); bindSeg(mk, L); }
       };
       break;
     }
     case 'wall': {
-      const L = wlen(r), mk = r.mark;
-      h = head('Væg', mk ? `Nr. ${dl.map.get(r.id)}` : 'Træk i prikkerne for at flytte enderne', delBtn) +
+      const L = wlen(r), o = fwMarks(r), all = Object.keys(o), key = sel.mk && o[sel.mk] ? sel.mk : all[0], mk = key ? o[key] : null; sel.mk = key;
+      h = head('Væg', mk && all.length > 1 ? `Markeret stykke (${all.indexOf(key) + 1} af ${all.length})` : mk ? 'Markeret væg · træk i prikkerne for at flytte enderne' : 'Træk i prikkerne for at flytte enderne', delBtn) +
         `<div class="fr"><label>Længde</label><input id="iLen" inputmode="decimal" value="${m(L)}"><span class="is">m</span></div>` + (mk ? `<div class="fr"><label>Stykke</label><input id="iFrom" inputmode="decimal" value="${m(segOf(mk, L)[0])}"><span class="is">til</span><input id="iTo" inputmode="decimal" value="${m(segOf(mk, L)[1])}"><span class="is">m</span></div><div class="fr"><button class="ib" id="iWhole">Hele væggen</button><span class="is">Målt fra væggens start. Træk langs væggen med Farve for at markere et stykke.</span></div>` : '') +
         (mk ? colorBlock(mk, null, true, true, DEF_H, segLen(mk, L)) : `<div class="fr">${PALETTE.map(c => `<button class="sw" data-new="${c}" style="background:${c}" aria-label="Farve"></button>`).join('')}</div>`);
       after = () => {
         $('#iLen').onchange = () => { const v = parseM($('#iLen').value); if (v >= 10) { snapUndo(); const ux = (r.x2 - r.x1) / L, uy = (r.y2 - r.y1) / L; r.x2 = r.x1 + ux * v; r.y2 = r.y1 + uy * v; changed(); } showInspector(); };
-        $$('#insp [data-new]').forEach(b => b.onclick = () => { snapUndo(); r.mark = { color: b.dataset.new, h: null, note: '', c: Date.now() }; changed(); showInspector(); });
-        if (mk) { bindColor(mk, () => r.mark = null, DEF_H, segLen(mk, L)); bindSeg(mk, L); }
+        $$('#insp [data-new]').forEach(b => b.onclick = () => { snapUndo(); sel.mk = newKey(r, 'wall'); o[sel.mk] = { color: b.dataset.new, h: null, note: '', c: Date.now() }; changed(); showInspector(); });
+        if (mk) { bindColor(mk, () => { delete o[key]; sel.mk = null; }, DEF_H, segLen(mk, L)); bindSeg(mk, L); }
       };
       break;
     }
@@ -1742,7 +1794,7 @@ async function buildPages(withPhotos) {
     const xs = [90, 150, 450, 860];
     ROW(['Nr.', 'Etage / rum', 'Beskrivelse', 'Omfang'], xs, true);
     for (const e of dl.list) {
-      ROW([e.n, `${e.f.name}${e.room ? ' / ' + e.room : ''}`, e.desc, e.size], xs, false, e.color);
+      ROW([e.n || "■", `${e.f.name}${e.room ? ' / ' + e.room : ''}`, e.desc, e.size], xs, false, e.color);
       if (e.note) { x.font = `italic 18px ${FONT}`; for (const line of wrap(x, e.note, PW - 450 - 90)) { need(28); x.fillStyle = '#6e6e73'; x.fillText(line, 450, y - 4); y += 26; } }
     }
     // Summer pr. betydning
