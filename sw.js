@@ -1,0 +1,20 @@
+// Plantegning service worker – version 2.0.0
+// Gemmer appens filer, så den virker uden internet.
+// Ret VERSION ved hver opdatering, så iPhone henter de nye filer.
+const VERSION = '2.0.0';
+const CACHE = 'plantegning-' + VERSION;
+const FILES = ['./', 'index.html', 'manifest.json', 'icon-192.png', 'icon-512.png', 'apple-touch-icon.png'];
+
+self.addEventListener('install', e => {
+  e.waitUntil(caches.open(CACHE).then(c => c.addAll(FILES)));
+  self.skipWaiting();
+});
+self.addEventListener('activate', e => {
+  e.waitUntil(caches.keys().then(keys => Promise.all(keys.filter(k => k !== CACHE).map(k => caches.delete(k)))));
+  self.clients.claim();
+});
+// Først fra cache (hurtigt og virker i kældre uden dækning), ellers fra nettet
+self.addEventListener('fetch', e => {
+  if (e.request.method !== 'GET') return;
+  e.respondWith(caches.match(e.request, { ignoreSearch: true }).then(hit => hit || fetch(e.request)));
+});

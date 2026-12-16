@@ -1,0 +1,1773 @@
+<!doctype html>
+<!--
+  Plantegning – webapp til besigtigelser
+  Version 2.0.0 (16.12.2026)
+  Ændringslog:
+  2.0.0  Stor opdatering:
+         - Etager (fx Kælder, Stue, 1. sal) med hver sin tegning.
+         - Tegn selv: frie vægge og rum direkte på tegningen.
+         - Indsæt inventar (køkken, bad, installationer, stue/sove), døre og vinduer.
+         - Farver på vægge og gulv, uden faste betydninger (du skriver selv betydningen).
+         - Fotopunkter med retning, fugtmålinger (grøn/gul/rød), skadesmærker.
+         - Areal af skader i m² (gulv, og væg ud fra rumhøjde).
+         - Sagsoplysninger: skadesnummer, forsikring, skadedato, årsag, kontakt.
+         - PDF med tegning pr. etage, skadesliste og nummererede fotos.
+         - PIN-kode: alle data og fotos er krypteret (AES-256) på enheden.
+         - Låste filer (adgangskode) til backup og flytning mellem iPhone og PC.
+         - Liquid Glass-design på iPhone, eget layout med mus og tastatur på PC.
+         - Gamle sager fra version 1 flyttes automatisk over og krypteres.
+  1.1.0  "Indtal rum" med iPhonens diktering.
+  1.0.0  Første udgave.
+-->
+<html lang="da">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' blob: data:; connect-src 'self'; worker-src 'self'; manifest-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'">
+<meta name="referrer" content="no-referrer">
+<title>Plantegning</title>
+<meta name="claude:search" content="En webapp til iPhone og PC til plantegninger på besigtigelser. Man opretter sager med skadesoplysninger, tegner rum og vægge pr. etage, indsætter inventar, døre og vinduer, markerer skader med farver, fotopunkter og fugtmålinger, og deler en PDF med skadesliste. Designet ligner en moderne iOS-app med svævende glasknapper.">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
+<meta name="apple-mobile-web-app-title" content="Plantegning">
+<meta name="theme-color" content="#f2f2f7" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#000000" media="(prefers-color-scheme: dark)">
+<link rel="manifest" href="manifest.json">
+<link rel="apple-touch-icon" href="apple-touch-icon.png">
+<style>
+:root{
+  --bg:#f2f2f7; --cell:rgba(255,255,255,.82); --solid:#fff; --text:#000; --dim:rgba(60,60,67,.62); --sep:rgba(60,60,67,.16);
+  --fill:rgba(118,118,128,.13); --accent:#007aff; --danger:#ff3b30; --green:#34c759;
+  --glass:rgba(255,255,255,.55); --glassb:rgba(255,255,255,.78); --gshadow:0 10px 34px rgba(0,0,0,.13);
+  --canvas:#fff; --grid:#eef0f4; --grid2:#dde1e8; --wall:#1c1c1e;
+  --font:-apple-system,BlinkMacSystemFont,"SF Pro Text","Helvetica Neue",Arial,sans-serif;
+}
+@media (prefers-color-scheme:dark){:root{
+  --bg:#000; --cell:rgba(44,44,46,.82); --solid:#1c1c1e; --text:#fff; --dim:rgba(235,235,245,.62); --sep:rgba(84,84,88,.6);
+  --fill:rgba(118,118,128,.26); --accent:#0a84ff; --danger:#ff453a; --green:#30d158;
+  --glass:rgba(40,40,44,.55); --glassb:rgba(255,255,255,.14); --gshadow:0 10px 34px rgba(0,0,0,.5);
+  --canvas:#1c1c1e; --grid:#26262a; --grid2:#34343a; --wall:#f2f2f7;
+}}
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+html,body{margin:0;height:100%;background:var(--bg);color:var(--text);overscroll-behavior:none;overflow:hidden;
+  font:17px/1.3 var(--font);-webkit-font-smoothing:antialiased;-webkit-user-select:none;user-select:none;-webkit-touch-callout:none}
+button{font:inherit;color:inherit;background:none;border:0;padding:0;cursor:pointer}
+input,textarea,select{font:inherit;font-size:17px;color:var(--text);background:none;border:0;outline:0;-webkit-user-select:text;user-select:text;min-width:0}
+svg{display:block}
+.hidden{display:none!important}
+.glass{background:var(--glass);-webkit-backdrop-filter:blur(22px) saturate(190%);backdrop-filter:blur(22px) saturate(190%);
+  border:1px solid var(--glassb);box-shadow:var(--gshadow),inset 0 1px 0 rgba(255,255,255,.55)}
+.gbtn{width:46px;height:46px;border-radius:23px;display:grid;place-items:center;color:var(--text);flex:none}
+.gbtn svg{width:22px;height:22px}
+.gbtn.blue{color:var(--accent)}
+.ico{width:22px;height:22px;stroke:currentColor;fill:none;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
+
+/* Skærme */
+.screen{position:fixed;inset:0;height:100dvh;display:flex;flex-direction:column;background:var(--bg);transition:transform .38s cubic-bezier(.2,.8,.2,1),opacity .3s}
+.screen.off-right{transform:translateX(100%)}
+.screen.off-left{transform:translateX(-25%);opacity:.6}
+.topbar{position:absolute;z-index:5;top:calc(env(safe-area-inset-top) + 8px);left:max(14px,env(safe-area-inset-left));right:max(14px,env(safe-area-inset-right));
+  display:flex;align-items:center;justify-content:space-between;gap:8px;pointer-events:none}
+.topbar>*{pointer-events:auto}
+.content{flex:1;overflow-y:auto;-webkit-overflow-scrolling:touch;
+  padding:calc(env(safe-area-inset-top) + 66px) max(16px,env(safe-area-inset-right)) calc(40px + env(safe-area-inset-bottom)) max(16px,env(safe-area-inset-left))}
+.wrap{max-width:720px;margin:0 auto}
+.large{font-size:34px;font-weight:700;margin:4px 4px 2px;letter-spacing:.2px}
+.subt{color:var(--dim);margin:0 4px 6px;font-size:15px}
+.group-h{font-size:13px;color:var(--dim);text-transform:uppercase;margin:22px 16px 7px;font-weight:500}
+.group-f{font-size:13px;color:var(--dim);margin:7px 16px 0}
+.group{background:var(--cell);border-radius:22px;overflow:hidden}
+.row{min-height:48px;display:flex;align-items:center;gap:12px;padding:0 16px;position:relative;width:100%;text-align:left}
+.row+.row::before{content:"";position:absolute;top:0;left:16px;right:0;border-top:.5px solid var(--sep)}
+.row.tall{min-height:64px;padding-top:8px;padding-bottom:8px}
+.row.tap:active{background:var(--fill)}
+.row .grow{flex:1;min-width:0}
+.row .t{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.row .s{font-size:14px;color:var(--dim);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.row .v{color:var(--dim)}
+.row label{flex:none;width:126px}
+.row input,.row select{flex:1;padding:12px 0;text-align:right}
+.row select{-webkit-appearance:none;appearance:none;color:var(--accent)}
+.row textarea{flex:1;padding:12px 0;resize:none;min-height:84px}
+.row .unit{color:var(--dim);margin-left:-6px}
+.row.link{color:var(--accent)}
+.row.danger{color:var(--danger);justify-content:center}
+.chev{width:8px;height:14px;color:var(--dim);opacity:.6;flex:none}
+.thumb{width:46px;height:46px;border-radius:12px;object-fit:cover;background:var(--fill);flex:none}
+.ibox{width:30px;height:30px;border-radius:9px;display:grid;place-items:center;color:#fff;flex:none}
+.ibox svg{width:18px;height:18px}
+.empty{text-align:center;color:var(--dim);padding:40px 24px 12px;font-size:15px}
+.btn{display:flex;align-items:center;justify-content:center;gap:8px;width:100%;min-height:52px;border-radius:26px;background:var(--accent);color:#fff;font-weight:600;font-size:17px}
+.btn.gray{background:var(--fill);color:var(--accent)}
+.btn:active{opacity:.75}
+.btn svg{width:20px;height:20px}
+.btns{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-top:20px}
+.pill{padding:8px 14px;border-radius:18px;font-size:14px;font-weight:600;white-space:nowrap}
+.pill.on{background:var(--accent);color:#fff}
+.seg{display:flex;background:var(--fill);border-radius:10px;padding:2px;flex:1}
+.seg button{flex:1;min-height:34px;border-radius:8px;font-size:15px;font-weight:500}
+.seg button.on{background:var(--solid);box-shadow:0 2px 6px rgba(0,0,0,.12)}
+.photos{display:grid;grid-template-columns:repeat(3,1fr);gap:6px}
+.photos img,.photos .add{width:100%;aspect-ratio:1;border-radius:14px;object-fit:cover;background:var(--fill)}
+.photos .add{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:4px;color:var(--accent);font-size:13px;font-weight:500}
+.preview{background:var(--canvas);border-radius:22px;height:220px;overflow:hidden}
+.preview canvas{width:100%;height:100%;display:block}
+
+/* Lås */
+#scrLock{align-items:center;justify-content:center;text-align:center;padding:24px}
+.dots{display:flex;gap:14px;justify-content:center;margin:22px 0 10px;min-height:16px}
+.dots i{width:14px;height:14px;border-radius:7px;border:1.5px solid var(--text)}
+.dots i.f{background:var(--text)}
+.keys{display:grid;grid-template-columns:repeat(3,76px);gap:16px 24px;justify-content:center;margin-top:18px}
+.keys button{width:76px;height:76px;border-radius:38px;font-size:30px;font-weight:400}
+.keys button.k{background:var(--fill)}
+.keys button.k:active{background:var(--dim)}
+.keys small{display:block;font-size:10px;letter-spacing:2px;color:var(--dim);margin-top:-4px}
+.lockmsg{min-height:22px;color:var(--danger);font-size:15px}
+
+/* Tegning */
+#planWrap{position:absolute;inset:0;background:var(--canvas);touch-action:none;overflow:hidden}
+#planCanvas{position:absolute;inset:0;width:100%;height:100%;touch-action:none}
+.floors{border-radius:24px;padding:4px;display:flex;gap:2px;max-width:calc(100vw - 150px);overflow-x:auto;scrollbar-width:none}
+.floors::-webkit-scrollbar{display:none}
+.floors button{padding:9px 13px;border-radius:19px;font-size:14px;font-weight:600;white-space:nowrap}
+.floors button.on{background:var(--accent);color:#fff}
+.planTitle{position:absolute;z-index:4;top:calc(env(safe-area-inset-top) + 62px);left:0;right:0;text-align:center;font-size:13px;font-weight:600;color:var(--dim);pointer-events:none}
+.hint{position:absolute;z-index:4;top:calc(env(safe-area-inset-top) + 86px);left:50%;transform:translateX(-50%);padding:8px 16px;border-radius:18px;font-size:14px;font-weight:500;white-space:nowrap;transition:opacity .3s;pointer-events:none;max-width:92vw;overflow:hidden;text-overflow:ellipsis}
+.dock{position:absolute;z-index:6;left:max(14px,env(safe-area-inset-left));right:max(14px,env(safe-area-inset-right));bottom:calc(env(safe-area-inset-bottom) + 12px);display:flex;gap:10px;align-items:center}
+.tools{flex:1;border-radius:34px;height:66px;padding:5px;display:flex;justify-content:space-between;align-items:center}
+.tool{flex:1;height:56px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:1px;border-radius:28px;font-size:10.5px;font-weight:600;min-width:44px}
+.tool.on{background:rgba(0,122,255,.15);color:var(--accent)}
+.undo{width:66px;height:66px;border-radius:33px;color:var(--accent)}
+.undo:disabled{color:var(--dim);opacity:.5}
+.palette{position:absolute;z-index:6;left:max(14px,env(safe-area-inset-left));right:max(14px,env(safe-area-inset-right));bottom:calc(env(safe-area-inset-bottom) + 90px);border-radius:30px;padding:10px 14px;display:flex;gap:10px;align-items:center;justify-content:space-between}
+.sw{width:34px;height:34px;border-radius:17px;border:3px solid rgba(255,255,255,.9);box-shadow:0 0 0 1px rgba(0,0,0,.15);flex:none}
+.sw.on{box-shadow:0 0 0 3px var(--accent)}
+.sw.none{background:conic-gradient(#ccc 0 25%,#fff 0 50%,#ccc 0 75%,#fff 0);}
+.insp{position:absolute;z-index:7;left:max(14px,env(safe-area-inset-left));right:max(14px,env(safe-area-inset-right));bottom:calc(env(safe-area-inset-bottom) + 90px);border-radius:30px;padding:14px 16px;max-height:52dvh;overflow-y:auto}
+.insp .ih{display:flex;justify-content:space-between;align-items:flex-start;gap:8px}
+.insp .it{font-weight:600}
+.insp .is{font-size:14px;color:var(--dim)}
+.insp .fr{display:flex;align-items:center;gap:10px;margin-top:10px;flex-wrap:wrap}
+.insp .fr label{font-size:14px;color:var(--dim);min-width:74px}
+.insp input,.insp textarea{background:var(--fill);border-radius:12px;padding:9px 12px;flex:1;min-width:80px}
+.insp textarea{min-height:44px;resize:none;width:100%}
+.ib{height:40px;padding:0 14px;border-radius:20px;background:var(--fill);font-size:15px;font-weight:600;color:var(--accent);display:inline-flex;align-items:center;gap:6px}
+.ib.red{color:var(--danger)}
+.ib.solid{background:var(--accent);color:#fff}
+.ib svg{width:18px;height:18px}
+.xbtn{width:34px;height:34px;border-radius:17px;background:var(--fill);display:grid;place-items:center;flex:none}
+.xbtn svg{width:16px;height:16px}
+.ithumbs{display:flex;gap:8px;overflow-x:auto;margin-top:10px}
+.ithumbs img{width:64px;height:64px;border-radius:12px;object-fit:cover;flex:none}
+
+/* Ark */
+.backdrop{position:fixed;inset:0;background:rgba(0,0,0,.3);opacity:0;transition:opacity .3s;z-index:50}
+.backdrop.show{opacity:1}
+.sheet{position:fixed;left:8px;right:8px;bottom:8px;z-index:51;border-radius:38px;max-height:calc(100dvh - 60px);display:flex;flex-direction:column;
+  transform:translateY(110%);visibility:hidden;transition:transform .38s cubic-bezier(.2,.8,.2,1),visibility 0s .38s;background:var(--bg)}
+.sheet.glass{background:color-mix(in srgb,var(--bg) 80%,transparent)}
+.sheet.show{transform:none;visibility:visible;transition:transform .38s cubic-bezier(.2,.8,.2,1)}
+.sheet .grab{width:36px;height:5px;border-radius:3px;background:var(--sep);margin:8px auto 0;flex:none}
+.sh-head{display:flex;align-items:center;justify-content:space-between;padding:6px 14px;min-height:56px;flex:none}
+.sh-head b{font-size:17px}
+.sh-body{overflow-y:auto;padding:0 16px calc(20px + env(safe-area-inset-bottom))}
+.cats{display:flex;gap:8px;overflow-x:auto;padding-bottom:12px;scrollbar-width:none}
+.cats::-webkit-scrollbar{display:none}
+.cats button{background:var(--cell)}
+.items{display:grid;grid-template-columns:repeat(3,1fr);gap:8px}
+.items button{display:flex;flex-direction:column;align-items:center;gap:6px;padding:12px 4px;background:var(--cell);border-radius:20px;font-size:12.5px;min-height:96px;justify-content:center}
+.items canvas{width:48px;height:48px}
+
+/* Fotovisning */
+#viewer{position:fixed;inset:0;background:#000;z-index:60;display:flex;flex-direction:column}
+#viewer img{flex:1;min-height:0;object-fit:contain;width:100%}
+#viewer .vbar{display:flex;justify-content:space-between;padding:calc(env(safe-area-inset-top) + 8px) 14px 8px}
+#viewer .vbar.bottom{padding:8px 14px calc(14px + env(safe-area-inset-bottom))}
+#viewer .gbtn{color:#fff;background:rgba(255,255,255,.14)}
+.toast{position:fixed;left:50%;bottom:calc(100px + env(safe-area-inset-bottom));transform:translateX(-50%) translateY(20px);background:rgba(30,30,32,.92);color:#fff;
+  padding:11px 18px;border-radius:22px;font-size:15px;opacity:0;transition:.3s;z-index:90;pointer-events:none;max-width:88vw;text-align:center}
+.toast.show{opacity:1;transform:translateX(-50%)}
+.busy{position:fixed;inset:0;z-index:95;display:grid;place-items:center;background:rgba(0,0,0,.25)}
+.busy div{padding:20px 26px;border-radius:20px;font-size:15px;font-weight:500}
+.ver{text-align:center;color:var(--dim);font-size:12px;margin-top:28px}
+
+/* PC / stor skærm */
+@media (min-width:900px){
+  .dock{left:50%;right:auto;transform:translateX(-50%);top:calc(env(safe-area-inset-top) + 74px);bottom:auto;width:560px}
+  .palette{left:50%;right:auto;transform:translateX(-50%);top:calc(env(safe-area-inset-top) + 152px);bottom:auto;width:460px}
+  .insp{left:auto;right:16px;top:80px;bottom:auto;width:340px;max-height:calc(100dvh - 110px)}
+  .hint{top:auto;bottom:18px}
+  .planTitle{top:auto;bottom:56px}
+  .sheet{left:50%;right:auto;width:560px;transform:translate(-50%,110%);bottom:20px}
+  .sheet.show{transform:translate(-50%,0)}
+  .items{grid-template-columns:repeat(4,1fr)}
+  .kbd{display:block!important}
+}
+.kbd{display:none;position:absolute;left:16px;bottom:14px;font-size:12px;color:var(--dim);z-index:4}
+.kbd b{font-weight:600;background:var(--fill);border-radius:4px;padding:1px 5px}
+</style>
+</head>
+<body>
+
+<!-- Lås -->
+<section class="screen" id="scrLock">
+  <svg viewBox="0 0 24 24" class="ico" style="width:34px;height:34px;color:var(--accent)"><rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V8a4 4 0 018 0v3"/></svg>
+  <div style="font-size:22px;font-weight:600;margin-top:12px" id="lockTitle">Indtast kode</div>
+  <div style="color:var(--dim);font-size:15px;margin-top:4px;max-width:320px" id="lockSub"></div>
+  <div class="dots" id="lockDots"></div>
+  <div class="lockmsg" id="lockMsg"></div>
+  <div class="keys" id="keys"></div>
+  <input id="lockInput" type="password" inputmode="numeric" autocomplete="off" style="position:absolute;opacity:0;pointer-events:none;width:1px;height:1px">
+</section>
+
+<!-- Sager -->
+<section class="screen hidden" id="scrList">
+  <div class="topbar">
+    <button class="glass gbtn" id="btnSettings" aria-label="Indstillinger">%I_GEAR%</button>
+    <button class="glass gbtn blue" id="btnNew" aria-label="Ny sag">%I_PLUS%</button>
+  </div>
+  <div class="content"><div class="wrap">
+    <div class="large">Sager</div>
+    <div id="sagList"></div>
+    <div class="ver">Plantegning v<span id="ver"></span> · Krypteret · Gemmes kun på denne enhed</div>
+  </div></div>
+</section>
+
+<!-- Sag -->
+<section class="screen hidden off-right" id="scrSag">
+  <div class="topbar">
+    <button class="glass gbtn" data-back aria-label="Tilbage">%I_BACK%</button>
+    <button class="glass gbtn blue" id="btnSagShare" aria-label="Del">%I_SHARE%</button>
+  </div>
+  <div class="content"><div class="wrap" id="sagContent"></div></div>
+</section>
+
+<!-- Rum -->
+<section class="screen hidden off-right" id="scrRoom">
+  <div class="topbar">
+    <button class="glass gbtn" data-back aria-label="Tilbage">%I_BACK%</button>
+    <span></span>
+  </div>
+  <div class="content"><div class="wrap" id="roomContent"></div></div>
+</section>
+
+<!-- Tegning -->
+<section class="screen hidden off-right" id="scrPlan">
+  <div id="planWrap"><canvas id="planCanvas"></canvas></div>
+  <div class="topbar">
+    <button class="glass gbtn" data-back aria-label="Tilbage">%I_BACK%</button>
+    <div class="glass floors" id="floorTabs"></div>
+    <button class="glass gbtn blue" id="btnPlanShare" aria-label="Del PDF">%I_SHARE%</button>
+  </div>
+  <div class="planTitle" id="planTitle"></div>
+  <div class="hint glass" id="hint"></div>
+  <div class="palette glass hidden" id="palette"></div>
+  <div class="insp glass hidden" id="insp"></div>
+  <div class="dock">
+    <div class="tools glass" id="tools"></div>
+    <button class="glass gbtn undo" id="btnUndo" aria-label="Fortryd" disabled>%I_UNDO%</button>
+  </div>
+  <button class="glass gbtn" id="btnFit" aria-label="Vis hele tegningen" style="position:absolute;z-index:5;right:max(14px,env(safe-area-inset-right));top:calc(env(safe-area-inset-top) + 112px)">%I_FIT%</button>
+  <div class="kbd">Rul for at zoome · træk i tom flade for at flytte · <b>Ctrl</b>+<b>Z</b> fortryd · <b>Delete</b> slet · <b>Esc</b> fravælg</div>
+</section>
+
+<div class="backdrop hidden" id="backdrop"></div>
+<div class="sheet glass" id="sheet"><div class="grab"></div><div id="sheetBody" style="display:flex;flex-direction:column;min-height:0"></div></div>
+
+<div id="viewer" class="hidden">
+  <div class="vbar"><button class="gbtn" id="vClose" aria-label="Luk">%I_X%</button></div>
+  <img id="vImg" alt="">
+  <div class="vbar bottom"><span></span><button class="gbtn" id="vDel" aria-label="Slet foto" style="color:#ff453a">%I_TRASH%</button></div>
+</div>
+
+<input type="file" id="filePhoto" accept="image/*" multiple hidden>
+<input type="file" id="fileImport" hidden>
+<div class="toast" id="toast"></div>
+<script>
+'use strict';
+const VERSION = '2.0.0';
+const WALL = 10;          // vægtykkelse (cm)
+const DEF_H = 250;        // standard rumhøjde (cm)
+const ICONS = {
+  BACK:'<path d="M15 5l-7 7 7 7"/>', PLUS:'<path d="M12 5v14M5 12h14"/>', SHARE:'<path d="M12 3v12M8 7l4-4 4 4M5 12v7a2 2 0 002 2h10a2 2 0 002-2v-7"/>',
+  UNDO:'<path d="M9 14L4 9l5-5"/><path d="M4 9h10a6 6 0 010 12h-3"/>', FIT:'<path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/>',
+  X:'<path d="M6 6l12 12M18 6L6 18"/>', TRASH:'<path d="M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3"/>',
+  GEAR:'<circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 00.3 1.8l.1.1a2 2 0 11-2.8 2.8l-.1-.1a1.7 1.7 0 00-1.8-.3 1.7 1.7 0 00-1 1.5V21a2 2 0 11-4 0v-.1a1.7 1.7 0 00-1.1-1.5 1.7 1.7 0 00-1.8.3l-.1.1a2 2 0 11-2.8-2.8l.1-.1a1.7 1.7 0 00.3-1.8 1.7 1.7 0 00-1.5-1H3a2 2 0 110-4h.1a1.7 1.7 0 001.5-1.1 1.7 1.7 0 00-.3-1.8l-.1-.1a2 2 0 112.8-2.8l.1.1a1.7 1.7 0 001.8.3H9a1.7 1.7 0 001-1.5V3a2 2 0 114 0v.1a1.7 1.7 0 001 1.5 1.7 1.7 0 001.8-.3l.1-.1a2 2 0 112.8 2.8l-.1.1a1.7 1.7 0 00-.3 1.8V9a1.7 1.7 0 001.5 1H21a2 2 0 110 4h-.1a1.7 1.7 0 00-1.5 1z"/>',
+  SELECT:'<path d="M5 3l14 8-6 2-3 6z"/>', WALL:'<path d="M4 20L20 4"/><circle cx="4" cy="20" r="2"/><circle cx="20" cy="4" r="2"/>',
+  ROOM:'<rect x="4" y="4" width="16" height="16" rx="1"/>', ADD:'<rect x="4" y="4" width="16" height="16" rx="3"/><path d="M12 8v8M8 12h8"/>',
+  PAINT:'<path d="M4 15l7-11 9 9-7 7z"/><path d="M4 15c-1 2-1 5 2 5"/>', MIC:'<rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0014 0M12 18v3"/>',
+  PLAN:'<rect x="3" y="3" width="18" height="18" rx="1.5"/><path d="M3 11h8V3M11 21v-6h10"/>', CAM:'<path d="M4 8h3l2-3h6l2 3h3v11H4z"/><circle cx="12" cy="13" r="3.5"/>',
+  ROT:'<path d="M20 11a8 8 0 10-2.3 5.7"/><path d="M20 4v7h-7"/>', LOCK:'<rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V8a4 4 0 018 0v3"/>',
+  EDIT:'<path d="M4 20h4L19 9l-4-4L4 16v4z"/>', LAYERS:'<path d="M12 3l9 5-9 5-9-5z"/><path d="M3 13l9 5 9-5"/>', FILE:'<path d="M14 3H6v18h12V7z"/><path d="M14 3v4h4"/>',
+  CHEV:'<path d="M1 1l6 6-6 6"/>'
+};
+const ico = (k, st = '') => k === 'CHEV' ? `<svg class="chev" viewBox="0 0 8 14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">${ICONS.CHEV}</svg>` : `<svg class="ico" viewBox="0 0 24 24" style="${st}">${ICONS[k]}</svg>`;
+document.body.innerHTML = document.body.innerHTML.replace(/%I_(\w+)%/g, (_, k) => ico(k));
+
+const $ = s => document.querySelector(s);
+const $$ = s => [...document.querySelectorAll(s)];
+const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const m = cm => (Math.round(cm) / 100).toFixed(2).replace('.', ',');
+const m2v = a => (a / 10000).toFixed(1).replace('.', ',');
+const parseM = s => { const v = parseFloat(String(s).replace(',', '.').replace(/[^\d.]/g, '')); return isFinite(v) ? Math.round(v * 1000) / 10 : NaN; };
+const parseNum = s => { const v = parseFloat(String(s).replace(',', '.')); return isFinite(v) ? v : NaN; };
+const dateDk = iso => iso ? new Date(iso).toLocaleDateString('da-DK', { day: 'numeric', month: 'short', year: 'numeric' }) : '';
+const today = () => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+$('#ver').textContent = VERSION;
+
+/* ================= Kryptering (WebCrypto, AES-256-GCM, PBKDF2) ================= */
+const TE = new TextEncoder(), TD = new TextDecoder();
+const ITER = 600000;
+async function deriveKey(pass, salt, iter = ITER) {
+  const base = await crypto.subtle.importKey('raw', TE.encode(pass), 'PBKDF2', false, ['deriveKey']);
+  return crypto.subtle.deriveKey({ name: 'PBKDF2', salt, iterations: iter, hash: 'SHA-256' }, base, { name: 'AES-GCM', length: 256 }, false, ['encrypt', 'decrypt']);
+}
+async function seal(key, bytes) { const iv = crypto.getRandomValues(new Uint8Array(12)); return { iv, ct: new Uint8Array(await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, key, bytes)) }; }
+async function open_(key, box) { return new Uint8Array(await crypto.subtle.decrypt({ name: 'AES-GCM', iv: box.iv }, key, box.ct)); }
+function b64(bytes) { let s = ''; for (let i = 0; i < bytes.length; i += 0x8000) s += String.fromCharCode.apply(null, bytes.subarray(i, i + 0x8000)); return btoa(s); }
+function unb64(s) { const b = atob(s), u = new Uint8Array(b.length); for (let i = 0; i < b.length; i++) u[i] = b.charCodeAt(i); return u; }
+
+/* ================= Lagring (IndexedDB, alt krypteret) ================= */
+let dbp;
+function db() {
+  return dbp ||= new Promise((res, rej) => {
+    const r = indexedDB.open('plantegning2', 1);
+    r.onupgradeneeded = () => { r.result.createObjectStore('kv'); r.result.createObjectStore('photos'); };
+    r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error);
+  });
+}
+async function idb(store, mode, fn) {
+  const d = await db();
+  return new Promise((res, rej) => { const tx = d.transaction(store, mode); const q = fn(tx.objectStore(store)); tx.oncomplete = () => res(q && q.result); tx.onerror = () => rej(tx.error); });
+}
+const kvGet = k => idb('kv', 'readonly', s => s.get(k));
+const kvSet = (k, v) => idb('kv', 'readwrite', s => s.put(v, k));
+const phGetRaw = id => idb('photos', 'readonly', s => s.get(id));
+const phSetRaw = (id, v) => idb('photos', 'readwrite', s => s.put(v, id));
+const phDel = id => idb('photos', 'readwrite', s => s.delete(id));
+const phKeys = () => idb('photos', 'readonly', s => s.getAllKeys());
+
+let KEY = null;          // nøglen findes kun i hukommelsen, mens appen er låst op
+let sager = [];
+let settings = { lowMax: 15, highMin: 20 };
+let saveT;
+function save() { clearTimeout(saveT); saveT = setTimeout(saveNow, 300); }
+async function saveNow() {
+  if (!KEY) return;
+  const box = await seal(KEY, TE.encode(JSON.stringify({ sager, settings })));
+  await kvSet('data', box);
+}
+async function photoPut(id, blob) { await phSetRaw(id, await seal(KEY, new Uint8Array(await blob.arrayBuffer()))); }
+async function photoBytes(id) { const box = await phGetRaw(id); return box ? open_(KEY, box) : null; }
+const urlCache = new Map();
+async function photoUrl(id) {
+  if (urlCache.has(id)) return urlCache.get(id);
+  const b = await photoBytes(id).catch(() => null); if (!b) return '';
+  const u = URL.createObjectURL(new Blob([b], { type: 'image/jpeg' })); urlCache.set(id, u); return u;
+}
+if (navigator.storage && navigator.storage.persist) navigator.storage.persist();
+
+/* ================= Små UI-hjælpere ================= */
+let toastT;
+function toast(msg) { const t = $('#toast'); t.textContent = msg; t.classList.add('show'); clearTimeout(toastT); toastT = setTimeout(() => t.classList.remove('show'), 2600); }
+function busy(msg) { const b = document.createElement('div'); b.className = 'busy'; b.innerHTML = `<div class="glass">${esc(msg)}</div>`; document.body.append(b); return () => b.remove(); }
+let sheetClose = null;
+function openSheet(html, onClose) {
+  $('#sheetBody').innerHTML = html;
+  const bd = $('#backdrop'), sh = $('#sheet'); bd.classList.remove('hidden');
+  requestAnimationFrame(() => { bd.classList.add('show'); sh.classList.add('show'); });
+  sheetClose = onClose || null;
+}
+function closeSheet() {
+  $('#backdrop').classList.remove('show'); $('#sheet').classList.remove('show');
+  setTimeout(() => $('#backdrop').classList.add('hidden'), 300);
+  document.activeElement?.blur?.();
+  const f = sheetClose; sheetClose = null; f && f();
+}
+$('#backdrop').onclick = closeSheet;
+const sheetHead = (title, left = 'Annuller', right = '') => `<div class="sh-head"><button class="xbtn" id="shX" aria-label="${esc(left)}">${ico('X')}</button><b>${esc(title)}</b>${right ? `<button class="ib solid" id="shOk">${esc(right)}</button>` : '<span style="width:34px"></span>'}</div>`;
+function bindSheetX() { const x = $('#shX'); if (x) x.onclick = closeSheet; }
+if (window.visualViewport) visualViewport.addEventListener('resize', () => {
+  const kb = window.innerHeight - visualViewport.height - visualViewport.offsetTop;
+  $('#sheet').style.bottom = Math.max(8, kb + 8) + 'px';
+});
+// Egen bekræft-dialog (så der ikke bruges browserens)
+function ask(title, text, okLabel = 'Slet', danger = true) {
+  return new Promise(res => {
+    openSheet(`${sheetHead(title)}<div class="sh-body"><p style="margin:4px 4px 18px;color:var(--dim)">${esc(text)}</p>
+      <button class="btn" id="askOk" style="${danger ? 'background:var(--danger)' : ''}">${esc(okLabel)}</button></div>`, () => res(false));
+    bindSheetX();
+    $('#askOk').onclick = () => { sheetClose = null; closeSheet(); res(true); };
+  });
+}
+
+/* ================= Navigation ================= */
+const stack = [];
+function showOnly(id) { $$('.screen').forEach(s => { s.classList.toggle('hidden', s.id !== id); s.classList.remove('off-left', 'off-right'); }); stack.length = 0; stack.push(id); }
+function push(id) {
+  const cur = $('#' + stack.at(-1)), next = $('#' + id);
+  next.classList.remove('hidden'); next.classList.add('off-right');
+  requestAnimationFrame(() => requestAnimationFrame(() => { next.classList.remove('off-right'); cur.classList.add('off-left'); }));
+  setTimeout(() => cur.classList.add('hidden'), 380);
+  stack.push(id);
+}
+function pop() {
+  if (stack.length < 2) return;
+  const cur = $('#' + stack.pop()), prev = $('#' + stack.at(-1));
+  render(stack.at(-1));
+  prev.classList.remove('hidden');
+  requestAnimationFrame(() => requestAnimationFrame(() => { prev.classList.remove('off-left'); cur.classList.add('off-right'); }));
+  setTimeout(() => cur.classList.add('hidden'), 380);
+}
+$$('[data-back]').forEach(b => b.onclick = pop);
+function render(id) { ({ scrList: renderList, scrSag: renderSag, scrRoom: renderRoom, scrPlan: () => { renderPlanUI(); drawPlan(); } })[id]?.(); }
+
+/* ================= Lås / PIN ================= */
+let lockMode = 'unlock', pinFirst = '', pin = '';
+function lockState() { try { return JSON.parse(localStorage.getItem('plantegning.lock')) || { n: 0, until: 0 }; } catch { return { n: 0, until: 0 }; } }
+function setLockState(s) { localStorage.setItem('plantegning.lock', JSON.stringify(s)); }
+function renderKeys() {
+  const k = [['1',''],['2','ABC'],['3','DEF'],['4','GHI'],['5','JKL'],['6','MNO'],['7','PQRS'],['8','TUV'],['9','WXYZ'],['ok',''],['0',''],['del','']];
+  $('#keys').innerHTML = k.map(([d, l]) => d === 'del' ? `<button data-k="del" aria-label="Slet">${ico('BACK', 'width:26px;height:26px;margin:auto')}</button>`
+    : d === 'ok' ? `<button data-k="ok" style="font-size:17px;font-weight:600;color:var(--accent)">OK</button>`
+    : `<button class="k" data-k="${d}">${d}<small>${l}</small></button>`).join('');
+  $$('#keys button').forEach(b => b.onclick = () => key(b.dataset.k));
+}
+function renderDots() { const n = Math.max(6, pin.length); $('#lockDots').innerHTML = Array.from({ length: n }, (_, i) => `<i class="${i < pin.length ? 'f' : ''}"></i>`).join(''); }
+function key(k) {
+  if (k === 'del') pin = pin.slice(0, -1);
+  else if (k === 'ok') return submitPin();
+  else if (pin.length < 16) pin += k;
+  $('#lockMsg').textContent = ''; renderDots();
+}
+document.addEventListener('keydown', e => {
+  if (stack.at(-1) !== 'scrLock') return;
+  if (/^\d$/.test(e.key)) key(e.key); else if (e.key === 'Backspace') key('del'); else if (e.key === 'Enter') key('ok');
+});
+function showLock(mode) {
+  lockMode = mode; pin = ''; pinFirst = '';
+  $('#lockTitle').textContent = mode !== 'unlock' ? 'Vælg en kode' : 'Indtast kode';
+  $('#lockSub').textContent = mode !== 'unlock' ? 'Mindst 6 cifre. Koden låser alle sager og fotos. Den kan ikke nulstilles, så skriv den ned et sikkert sted.' : 'Plantegning er låst';
+  renderKeys(); renderDots(); $('#lockMsg').textContent = ''; showOnly('scrLock');
+}
+async function submitPin() {
+  if (lockMode === 'setup' || lockMode === 'change') {
+    if (pin.length < 6) { $('#lockMsg').textContent = 'Koden skal være mindst 6 cifre'; return; }
+    if (!pinFirst) { pinFirst = pin; pin = ''; $('#lockTitle').textContent = 'Gentag koden'; renderDots(); return; }
+    if (pin !== pinFirst) { $('#lockMsg').textContent = 'Koderne var ikke ens – prøv igen'; pinFirst = ''; pin = ''; $('#lockTitle').textContent = 'Vælg en kode'; renderDots(); return; }
+    const done = busy(lockMode === 'change' ? 'Skifter kode…' : 'Opretter lås…');
+    try { await (lockMode === 'change' ? changePin(pin) : setupPin(pin)); } catch (e) { console.error(e); done(); $('#lockMsg').textContent = 'Noget gik galt'; return; }
+    done(); pin = ''; afterUnlock(); return;
+  }
+  const ls = lockState();
+  if (Date.now() < ls.until) { $('#lockMsg').textContent = `Vent ${Math.ceil((ls.until - Date.now()) / 1000)} sek.`; return; }
+  const done = busy('Låser op…');
+  const ok = await unlock(pin).catch(() => false);
+  done();
+  if (ok) { setLockState({ n: 0, until: 0 }); pin = ''; afterUnlock(); return; }
+  ls.n++; if (ls.n >= 5) ls.until = Date.now() + 60000 * 2 ** (ls.n - 5);
+  setLockState(ls); pin = ''; renderDots();
+  $('#lockMsg').textContent = ls.n >= 5 ? `Forkert kode. Låst i ${Math.round((ls.until - Date.now()) / 60000)} min.` : 'Forkert kode';
+  $('#scrLock').animate([{ transform: 'translateX(0)' }, { transform: 'translateX(-12px)' }, { transform: 'translateX(12px)' }, { transform: 'translateX(0)' }], { duration: 260 });
+}
+async function setupPin(p) {
+  const salt = crypto.getRandomValues(new Uint8Array(16));
+  KEY = await deriveKey(p, salt);
+  await kvSet('salt', salt);
+  await kvSet('check', await seal(KEY, TE.encode('plantegning-ok')));
+  sager = []; await migrateV1(); await saveNow();
+}
+async function unlock(p) {
+  const salt = await kvGet('salt'); if (!salt) return false;
+  const k = await deriveKey(p, salt);
+  const chk = await kvGet('check');
+  try { if (TD.decode(await open_(k, chk)) !== 'plantegning-ok') return false; } catch { return false; }
+  KEY = k;
+  const box = await kvGet('data');
+  const data = box ? JSON.parse(TD.decode(await open_(KEY, box))) : { sager: [] };
+  sager = data.sager || []; settings = { ...settings, ...(data.settings || {}) };
+  return true;
+}
+async function changePin(p) {
+  const salt = crypto.getRandomValues(new Uint8Array(16));
+  const nk = await deriveKey(p, salt);
+  for (const id of await phKeys()) { const b = await photoBytes(id); if (b) await phSetRaw(id, await seal(nk, b)); }
+  KEY = nk;
+  await kvSet('salt', salt); await kvSet('check', await seal(KEY, TE.encode('plantegning-ok'))); await saveNow();
+}
+function lockNow() {
+  KEY = null; sager = []; sag = null; room = null;
+  for (const u of urlCache.values()) URL.revokeObjectURL(u); urlCache.clear();
+  closeSheet(); $('#viewer').classList.add('hidden'); showLock('unlock');
+}
+let hiddenAt = 0;
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden) { hiddenAt = Date.now(); saveNow(); }
+  else if (KEY && hiddenAt && Date.now() - hiddenAt > 5 * 60000) lockNow();
+});
+function afterUnlock() { showOnly('scrList'); renderList(); }
+
+/* Flyt sager fra version 1 (ukrypteret) ind i den krypterede lagring og slet de gamle */
+async function migrateV1() {
+  let old; try { old = JSON.parse(localStorage.getItem('plantegning.sager')); } catch { old = null; }
+  if (!Array.isArray(old) || !old.length) return;
+  let oldDb = null;
+  try { oldDb = await new Promise((res, rej) => { const r = indexedDB.open('plantegning'); r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error); }); } catch {}
+  for (const s of old) {
+    for (const r of s.rooms || []) {
+      for (const pid of r.photos || []) {
+        if (!oldDb || !oldDb.objectStoreNames.contains('photos')) continue;
+        const blob = await new Promise(res => { const q = oldDb.transaction('photos').objectStore('photos').get(pid); q.onsuccess = () => res(q.result); q.onerror = () => res(null); });
+        if (blob) await photoPut(pid, blob);
+      }
+    }
+    sager.push(upgradeSag(s));
+  }
+  oldDb && oldDb.close();
+  localStorage.removeItem('plantegning.sager');
+  indexedDB.deleteDatabase('plantegning');
+  toast(`${old.length} ${old.length === 1 ? 'sag' : 'sager'} fra version 1 er flyttet og krypteret`);
+}
+function upgradeSag(s) {
+  if (s.floors) return s;
+  return { id: s.id || uid(), name: s.name, address: s.address || '', date: s.date || new Date().toISOString(), note: s.note || '',
+    info: { claim: '', insurer: '', damageDate: '', cause: '', contact: '' }, legend: {}, updated: s.updated || Date.now(),
+    floors: [{ id: uid(), name: 'Stueetage', rooms: (s.rooms || []).map(r => ({ ...r, h: r.h || DEF_H, wallMarks: r.wallMarks || {} })), walls: [], items: [], marks: [], areas: [] }] };
+}
+function newFloor(name) { return { id: uid(), name, rooms: [], walls: [], items: [], marks: [], areas: [] }; }
+
+/* ================= Sager ================= */
+let sag = null, room = null, floorIdx = 0;
+const curFloor = () => sag.floors[Math.min(floorIdx, sag.floors.length - 1)];
+const sagArea = s => s.floors.reduce((a, f) => a + f.rooms.reduce((b, r) => b + r.w * r.l, 0), 0);
+function touch() { if (sag) sag.updated = Date.now(); save(); }
+function renderList() {
+  const el = $('#sagList');
+  if (!sager.length) {
+    el.innerHTML = `<div class="empty">${ico('PLAN', 'width:60px;height:60px;margin:0 auto 12px;opacity:.45')}Ingen sager endnu.</div>
+      <div style="display:grid;gap:10px;margin-top:10px"><button class="btn" id="eNew">Ny sag</button><button class="btn gray" id="eImp">Hent låst fil</button></div>`;
+    $('#eNew').onclick = newSag; $('#eImp').onclick = () => $('#fileImport').click(); return;
+  }
+  const list = [...sager].sort((a, b) => b.updated - a.updated);
+  el.innerHTML = '<div class="group">' + list.map(s => `<button class="row tall tap" data-id="${s.id}"><div class="grow">
+      <div class="t">${esc(s.name)}</div><div class="s">${esc(s.address || 'Ingen adresse')} · ${dateDk(s.date)}</div>
+      <div class="s">${s.info?.claim ? 'Skadesnr. ' + esc(s.info.claim) + ' · ' : ''}${s.floors.length} etage${s.floors.length > 1 ? 'r' : ''} · ${m2v(sagArea(s))} m²</div></div>${ico('CHEV')}</button>`).join('') + '</div>';
+  el.querySelectorAll('[data-id]').forEach(b => b.onclick = () => { sag = sager.find(s => s.id === b.dataset.id); floorIdx = 0; renderSag(); push('scrSag'); });
+}
+$('#btnNew').onclick = () => {
+  openSheet(`${sheetHead('Tilføj')}<div class="sh-body"><div class="group">
+    <button class="row tap link" id="mNew">${ico('PLUS')}Ny sag</button>
+    <button class="row tap link" id="mImp">${ico('FILE')}Hent låst fil (fra PC eller iPhone)…</button></div></div>`);
+  bindSheetX();
+  $('#mNew').onclick = () => { sheetClose = null; closeSheet(); setTimeout(newSag, 320); };
+  $('#mImp').onclick = () => { closeSheet(); $('#fileImport').click(); };
+};
+function newSag() {
+  openSheet(`${sheetHead('Ny sag', 'Annuller', 'Opret')}<div class="sh-body"><div class="group">
+      <div class="row"><label>Sag</label><input id="fName" placeholder="Fx Vandskade, køkken"></div>
+      <div class="row"><label>Adresse</label><input id="fAddr" placeholder="Vej 1, 8000 Aarhus"></div>
+      <div class="row"><label>Skadesnr.</label><input id="fClaim" placeholder="Valgfrit"></div>
+    </div><div class="group-f">Resten af oplysningerne kan du udfylde bagefter.</div></div>`);
+  bindSheetX();
+  $('#shOk').onclick = () => {
+    const s = { id: uid(), name: $('#fName').value.trim() || 'Sag ' + dateDk(Date.now()), address: $('#fAddr').value.trim(), date: new Date().toISOString(), note: '',
+      info: { claim: $('#fClaim').value.trim(), insurer: '', damageDate: '', cause: '', contact: '' }, legend: {}, updated: Date.now(), floors: [newFloor('Stueetage')] };
+    sager.push(s); save(); closeSheet(); sag = s; floorIdx = 0; renderSag(); push('scrSag');
+  };
+  setTimeout(() => $('#fName')?.focus(), 380);
+}
+$('#btnSettings').onclick = () => {
+  openSheet(`${sheetHead('Indstillinger')}<div class="sh-body">
+    <div class="group-h">Fugtmålinger (%)</div>
+    <div class="group"><div class="row"><label>Grøn under</label><input id="setLow" inputmode="decimal" value="${settings.lowMax}"></div>
+      <div class="row"><label>Rød fra</label><input id="setHigh" inputmode="decimal" value="${settings.highMin}"></div></div>
+    <div class="group-f">Imellem de to tal bliver punktet gult.</div>
+    <div class="group-h">Sikkerhed</div>
+    <div class="group"><button class="row tap link" id="sLock">${ico('LOCK')}Lås nu</button><button class="row tap link" id="sPin">${ico('EDIT')}Skift kode</button>
+      <button class="row tap link" id="sBackup">${ico('FILE')}Gem låst backup af alle sager…</button></div>
+    <div class="group-f">Alle sager og fotos er krypteret på enheden med din kode. Appen sender ingen data nogen steder hen. iPhone kan slette webapp-data ved pladsmangel, så gem en låst backup i iCloud Drive en gang imellem.</div>
+  </div>`, () => {
+    const lo = parseNum($('#setLow')?.value), hi = parseNum($('#setHigh')?.value);
+    if (lo > 0 && hi >= lo) { settings.lowMax = lo; settings.highMin = hi; save(); }
+  });
+  bindSheetX();
+  $('#sLock').onclick = () => { closeSheet(); saveNow().then(lockNow); };
+  $('#sPin').onclick = () => { closeSheet(); showLock('change'); $('#lockSub').textContent = 'Vælg en ny kode på mindst 6 cifre'; };
+  $('#sBackup').onclick = () => { closeSheet(); setTimeout(() => exportLocked(sager, 'plantegning-backup'), 350); };
+};
+
+/* ================= En sag ================= */
+const INFO = [['claim', 'Skadesnr.', 'Fx VS-2026-1044'], ['insurer', 'Forsikring', 'Selskab'], ['damageDate', 'Skadedato', 'Fx 12.12.2026'], ['cause', 'Årsag', 'Fx utæt rør'], ['contact', 'Kontakt', 'Navn og telefon']];
+function renderSag() {
+  if (!sag) return;
+  const c = $('#sagContent');
+  const fl = sag.floors;
+  c.innerHTML = `
+    <div class="large" style="font-size:30px">${esc(sag.name)}</div>
+    <div class="subt">${esc(sag.address || '')}${sag.address ? ' · ' : ''}${dateDk(sag.date)}</div>
+    <div class="btns" style="margin-top:12px"><button class="btn" id="openPlan">${ico('PLAN')}Tegning</button><button class="btn gray" id="sharePdf">${ico('SHARE')}Del PDF</button></div>
+    <div class="group-h">Sag</div>
+    <div class="group">
+      <div class="row"><label>Navn</label><input id="sName" value="${esc(sag.name)}"></div>
+      <div class="row"><label>Adresse</label><input id="sAddr" value="${esc(sag.address)}" placeholder="Tilføj adresse"></div>
+      ${INFO.map(([k, l, ph]) => `<div class="row"><label>${l}</label><input data-info="${k}" value="${esc(sag.info?.[k])}" placeholder="${ph}"></div>`).join('')}
+    </div>
+    <div class="group-h">Etager</div>
+    <div class="group">
+      ${fl.map((f, i) => { const n = f.rooms.length, mk = f.marks.length + f.areas.length + f.rooms.reduce((a, r) => a + Object.keys(r.wallMarks || {}).length, 0) + f.walls.filter(w => w.mark).length;
+        return `<button class="row tap" data-floor="${i}"><span class="ibox" style="background:#5856d6">${ico('LAYERS')}</span><span class="grow"><span class="t">${esc(f.name)}</span><span class="s" style="display:block">${n} rum · ${mk} markeringer</span></span>${ico('CHEV')}</button>`; }).join('')}
+      <button class="row tap link" id="addFloor">${ico('PLUS')}Tilføj etage</button>
+    </div>
+    ${fl.map((f, i) => `<div class="group-h">Rum · ${esc(f.name)}</div><div class="group">
+      ${f.rooms.map(r => `<button class="row tall tap" data-room="${r.id}" data-fi="${i}">
+        ${r.photos?.[0] ? `<img class="thumb" data-photo="${r.photos[0]}" alt="">` : `<span class="thumb" style="display:grid;place-items:center;color:var(--dim)">${ico('ROOM')}</span>`}
+        <span class="grow"><span class="t" style="display:block">${esc(r.name)}</span><span class="s" style="display:block">${m(r.w)} × ${m(r.l)} m · ${m2v(r.w * r.l)} m² · højde ${m(r.h || DEF_H)} m</span></span>${ico('CHEV')}</button>`).join('')}
+      <button class="row tap link" data-speak="${i}">${ico('MIC')}Indtal rum</button>
+      <button class="row tap link" data-addroom="${i}">${ico('ROOM')}Tilføj rum med mål</button>
+    </div>`).join('')}
+    <div class="group-h">Noter</div>
+    <div class="group"><div class="row"><textarea id="sNote" placeholder="Noter til sagen">${esc(sag.note)}</textarea></div></div>
+    <div class="group-h">Del og flyt</div>
+    <div class="group"><button class="row tap link" id="exportSag">${ico('LOCK')}Send sagen som låst fil (til PC/iPhone)…</button></div>
+    <div class="group" style="margin-top:24px"><button class="row tap danger" id="delSag">Slet sag</button></div>`;
+  c.querySelectorAll('img[data-photo]').forEach(async i => i.src = await photoUrl(i.dataset.photo));
+  $('#sName').onchange = e => { sag.name = e.target.value.trim() || sag.name; touch(); c.querySelector('.large').textContent = sag.name; };
+  $('#sAddr').onchange = e => { sag.address = e.target.value.trim(); touch(); };
+  c.querySelectorAll('[data-info]').forEach(i => i.onchange = () => { sag.info[i.dataset.info] = i.value.trim(); touch(); });
+  $('#sNote').onchange = e => { sag.note = e.target.value; touch(); };
+  c.querySelectorAll('input').forEach(i => i.addEventListener('keydown', e => { if (e.key === 'Enter') i.blur(); }));
+  c.querySelectorAll('[data-floor]').forEach(b => b.onclick = () => editFloor(+b.dataset.floor));
+  c.querySelectorAll('[data-room]').forEach(b => b.onclick = () => { floorIdx = +b.dataset.fi; room = curFloor().rooms.find(r => r.id === b.dataset.room); renderRoom(); push('scrRoom'); });
+  c.querySelectorAll('[data-speak]').forEach(b => b.onclick = () => { floorIdx = +b.dataset.speak; speakRoom(); });
+  c.querySelectorAll('[data-addroom]').forEach(b => b.onclick = () => { floorIdx = +b.dataset.addroom; room = addRoomAt(nextSpot()); renderRoom(); push('scrRoom'); setTimeout(() => { const i = $('#rName'); i?.focus(); i?.select(); }, 420); });
+  $('#addFloor').onclick = () => editFloor(-1);
+  $('#openPlan').onclick = () => openPlan();
+  $('#sharePdf').onclick = sharePdf;
+  $('#exportSag').onclick = () => exportLocked([sag], sag.name);
+  $('#delSag').onclick = async () => {
+    if (!await ask('Slet sag', `Slet "${sag.name}" med alle etager og fotos? Det kan ikke fortrydes.`)) return;
+    for (const id of sagPhotos(sag)) await phDel(id);
+    sager = sager.filter(s => s !== sag); save(); sag = null; pop();
+  };
+}
+$('#btnSagShare').onclick = () => sharePdf();
+function sagPhotos(s) { const ids = []; for (const f of s.floors) { for (const r of f.rooms) ids.push(...(r.photos || [])); for (const k of f.marks) ids.push(...(k.photos || [])); } return ids; }
+function editFloor(i) {
+  const f = i >= 0 ? sag.floors[i] : null;
+  const presets = ['Kælder', 'Stueetage', '1. sal', '2. sal', 'Tagetage', 'Udhus'];
+  openSheet(`${sheetHead(f ? 'Etage' : 'Ny etage', 'Annuller', f ? 'Gem' : 'Tilføj')}<div class="sh-body">
+    <div class="group"><div class="row"><label>Navn</label><input id="flName" value="${esc(f?.name || '')}" placeholder="Fx 1. sal"></div></div>
+    <div class="cats" style="margin-top:12px">${presets.map(p => `<button class="pill" data-p="${p}" style="background:var(--cell)">${p}</button>`).join('')}</div>
+    ${f && sag.floors.length > 1 ? '<div class="group" style="margin-top:14px"><button class="row tap danger" id="flDel">Slet etage</button></div>' : ''}</div>`);
+  bindSheetX();
+  $$('[data-p]').forEach(b => b.onclick = () => $('#flName').value = b.dataset.p);
+  $('#shOk').onclick = () => {
+    const n = $('#flName').value.trim(); if (!n) return toast('Skriv et navn');
+    if (f) f.name = n; else { sag.floors.push(newFloor(n)); const order = presets; sag.floors.sort((a, b) => (order.indexOf(a.name) + 1 || 50) - (order.indexOf(b.name) + 1 || 50)); }
+    touch(); closeSheet(); renderSag();
+  };
+  if ($('#flDel')) $('#flDel').onclick = async () => {
+    sheetClose = null; closeSheet(); await sleep(350);
+    if (!await ask('Slet etage', `Slet "${f.name}" og alt på den?`)) return;
+    sag.floors.splice(i, 1); floorIdx = 0; touch(); renderSag();
+  };
+}
+function nextSpot() {
+  const f = curFloor(); if (!f.rooms.length) return { x: 0, y: 0 };
+  const fs = f.rooms.map(foot); return { x: Math.max(...fs.map(q => q.x + q.w)) + WALL, y: Math.min(...fs.map(q => q.y)) };
+}
+function addRoomAt(p, w = 300, l = 400, name) {
+  const f = curFloor();
+  const r = { id: uid(), name: name || 'Rum ' + (f.rooms.length + 1), w, l, h: DEF_H, x: p.x, y: p.y, rot: 0, photos: [], openings: [], wallMarks: {}, note: '', c: Date.now() };
+  f.rooms.push(r); touch(); return r;
+}
+
+/* ================= Et rum ================= */
+function renderRoom() {
+  if (!room) return;
+  const c = $('#roomContent');
+  const typeName = t => t === 'door' ? 'Dør' : t === 'door2' ? 'Dobbeltdør' : 'Vindue';
+  c.innerHTML = `
+    <div class="large" style="font-size:28px">${esc(room.name)}</div>
+    <div class="subt">${esc(curFloor().name)} · <b style="color:var(--text)" id="rArea">${m2v(room.w * room.l)} m²</b> gulv</div>
+    <div class="preview" style="margin-top:10px"><canvas id="roomCanvas"></canvas></div>
+    <div class="group-h">Mål</div>
+    <div class="group">
+      <div class="row"><label>Navn</label><input id="rName" value="${esc(room.name)}"></div>
+      <div class="row"><label>Bredde (A, C)</label><input id="rW" inputmode="decimal" value="${m(room.w)}"><span class="unit">m</span></div>
+      <div class="row"><label>Længde (B, D)</label><input id="rL" inputmode="decimal" value="${m(room.l)}"><span class="unit">m</span></div>
+      <div class="row"><label>Rumhøjde</label><input id="rH" inputmode="decimal" value="${m(room.h || DEF_H)}"><span class="unit">m</span></div>
+    </div>
+    <div class="group-f">Skriv målene fra afstandsmåleren, fx 3,452. Rumhøjden bruges til at regne m² på vægge.</div>
+    <div class="group-h">Døre og vinduer</div>
+    <div class="group">
+      ${room.openings.map(o => `<button class="row tap" data-op="${o.id}"><span class="ibox" style="background:${o.type === 'window' ? '#32ade6' : '#ff9500'}">${ico('ROOM')}</span>
+        <span class="grow">${typeName(o.type)} i væg ${o.wall}</span><span class="v">${m(o.width)} m</span>${ico('CHEV')}</button>`).join('')}
+      <button class="row tap link" id="addDoor">${ico('PLUS')}Tilføj dør</button>
+      <button class="row tap link" id="addWin">${ico('PLUS')}Tilføj vindue</button>
+    </div>
+    <div class="group-h">Fotos</div>
+    <div class="photos">${(room.photos || []).map(p => `<img data-photo="${p}" alt="">`).join('')}<button class="add" id="addPhoto">${ico('CAM', 'width:28px;height:28px')}Tag foto</button></div>
+    <div class="group-h">Noter</div>
+    <div class="group"><div class="row"><textarea id="rNote" placeholder="Fx fugt i hjørnet ved væg B">${esc(room.note)}</textarea></div></div>
+    <div class="group" style="margin-top:24px"><button class="row tap danger" id="delRoom">Slet rum</button></div>`;
+  c.querySelectorAll('img[data-photo]').forEach(async i => { i.src = await photoUrl(i.dataset.photo); i.onclick = () => openViewer(i.dataset.photo, room.photos); });
+  const upd = () => { $('#rArea').textContent = m2v(room.w * room.l) + ' m²'; drawRoomPreview(); touch(); };
+  $('#rName').onchange = e => { room.name = e.target.value.trim() || room.name; c.querySelector('.large').textContent = room.name; touch(); drawRoomPreview(); };
+  const dim = (id, key, min) => { const i = $(id); i.onchange = () => { const v = parseM(i.value); if (v >= min && v <= 10000) { room[key] = v; clampOpenings(room); } i.value = m(room[key] || DEF_H); upd(); }; };
+  dim('#rW', 'w', 20); dim('#rL', 'l', 20); dim('#rH', 'h', 100);
+  c.querySelectorAll('input').forEach(i => i.addEventListener('keydown', e => { if (e.key === 'Enter') i.blur(); }));
+  $('#rNote').onchange = e => { room.note = e.target.value; touch(); };
+  c.querySelectorAll('[data-op]').forEach(b => b.onclick = () => editOpening(room, room.openings.find(o => o.id === b.dataset.op)));
+  $('#addDoor').onclick = () => editOpening(room, { id: uid(), type: 'door', wall: 'A', pos: 30, width: 90, flip: 0 }, true);
+  $('#addWin').onclick = () => editOpening(room, { id: uid(), type: 'window', wall: 'A', pos: 30, width: 120, flip: 0 }, true);
+  $('#addPhoto').onclick = () => pickPhotos(ids => { room.photos.push(...ids); touch(); renderRoom(); });
+  $('#delRoom').onclick = async () => {
+    if (!await ask('Slet rum', `Slet "${room.name}"?`)) return;
+    for (const p of room.photos || []) await phDel(p);
+    const f = curFloor(); f.rooms = f.rooms.filter(r => r !== room); touch(); room = null; pop();
+  };
+  requestAnimationFrame(drawRoomPreview);
+}
+function drawRoomPreview() {
+  const cv = $('#roomCanvas'); if (!cv || !room) return;
+  const r = cv.getBoundingClientRect(), dpr = devicePixelRatio || 1;
+  cv.width = r.width * dpr; cv.height = r.height * dpr;
+  const ctx = cv.getContext('2d'); ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  const col = colors(); ctx.fillStyle = col.canvas; ctx.fillRect(0, 0, r.width, r.height);
+  const solo = { ...room, x: 0, y: 0, rot: 0 };
+  const pad = 44, s = Math.min((r.width - pad * 2) / (room.w + WALL * 2), (r.height - pad * 2) / (room.l + WALL * 2));
+  drawRoom(ctx, solo, { s, ox: (r.width - room.w * s) / 2, oy: (r.height - room.l * s) / 2 }, col, { letters: true, allDims: true, label: false });
+}
+function wallLen(r, w) { return (w === 'A' || w === 'C') ? r.w : r.l; }
+function clampOpenings(r) { for (const o of r.openings) { const L = wallLen(r, o.wall); o.width = Math.min(o.width, L); o.pos = Math.max(0, Math.min(o.pos, L - o.width)); } }
+function editOpening(r, o, isNew, after) {
+  const d = { ...o };
+  const names = { door: 'Dør', door2: 'Dobbeltdør', window: 'Vindue' };
+  openSheet(`${sheetHead(isNew ? 'Ny ' + names[d.type].toLowerCase() : names[d.type], 'Annuller', isNew ? 'Tilføj' : 'Gem')}<div class="sh-body">
+    <div class="group">
+      <div class="row"><label>Type</label><div class="seg" id="segType">${Object.entries(names).map(([k, n]) => `<button data-v="${k}" class="${d.type === k ? 'on' : ''}">${n}</button>`).join('')}</div></div>
+      <div class="row"><label>Væg</label><div class="seg" id="segWall">${['A', 'B', 'C', 'D'].map(w => `<button data-v="${w}" class="${d.wall === w ? 'on' : ''}">${w}</button>`).join('')}</div></div>
+      <div class="row"><label>Fra hjørnet</label><input id="oPos" inputmode="decimal" value="${m(d.pos)}"><span class="unit">m</span></div>
+      <div class="row"><label>Bredde</label><input id="oW" inputmode="decimal" value="${m(d.width)}"><span class="unit">m</span></div>
+      <div class="row"><label>Hængsler</label><div class="seg" id="segH"><button data-v="0" class="${!(d.flip & 2) ? 'on' : ''}">Ved hjørnet</button><button data-v="2" class="${d.flip & 2 ? 'on' : ''}">Modsat</button></div></div>
+      <div class="row"><label>Åbner</label><div class="seg" id="segS"><button data-v="0" class="${!(d.flip & 1) ? 'on' : ''}">Ind</button><button data-v="1" class="${d.flip & 1 ? 'on' : ''}">Ud</button></div></div>
+    </div>
+    <div class="group-f">"Fra hjørnet" måles fra venstre hjørne på væg A og C og fra øverste hjørne på væg B og D.</div>
+    ${isNew ? '' : '<div class="group" style="margin-top:20px"><button class="row tap danger" id="oDel">Slet</button></div>'}</div>`);
+  bindSheetX();
+  const seg = (sel, fn) => $(sel).querySelectorAll('button').forEach(b => b.onclick = () => { $(sel).querySelectorAll('button').forEach(x => x.classList.toggle('on', x === b)); fn(b.dataset.v); });
+  seg('#segType', v => d.type = v); seg('#segWall', v => d.wall = v);
+  seg('#segH', v => d.flip = (d.flip & 1) | +v); seg('#segS', v => d.flip = (d.flip & 2) | +v);
+  $('#shOk').onclick = () => {
+    const p = parseM($('#oPos').value), w = parseM($('#oW').value);
+    if (isFinite(p)) d.pos = p; if (w > 0) d.width = w;
+    Object.assign(o, d); if (isNew) r.openings.push(o);
+    clampOpenings(r); touch(); closeSheet(); after ? after() : renderRoom();
+  };
+  if ($('#oDel')) $('#oDel').onclick = () => { r.openings = r.openings.filter(x => x !== o); touch(); closeSheet(); after ? after() : renderRoom(); };
+}
+
+/* ================= Fotos ================= */
+let photoCb = null;
+function pickPhotos(cb) { photoCb = cb; $('#filePhoto').click(); }
+$('#filePhoto').onchange = async e => {
+  const files = [...e.target.files]; e.target.value = '';
+  if (!files.length || !photoCb) return;
+  const done = busy('Gemmer foto…'), ids = [];
+  try { for (const f of files) { const blob = await shrink(f, 1600, .82); const id = uid(); await photoPut(id, blob); ids.push(id); } }
+  catch (err) { console.error(err); toast('Fotoet kunne ikke gemmes'); }
+  done(); const cb = photoCb; photoCb = null; ids.length && cb(ids);
+};
+function loadImg(src) { return new Promise((res, rej) => { const i = new Image(); i.onload = () => res(i); i.onerror = rej; i.src = src; }); }
+async function shrink(file, max, q) {
+  const u = URL.createObjectURL(file);
+  try {
+    const img = await loadImg(u); const k = Math.min(1, max / Math.max(img.naturalWidth, img.naturalHeight));
+    const c = document.createElement('canvas'); c.width = Math.round(img.naturalWidth * k); c.height = Math.round(img.naturalHeight * k);
+    c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
+    return await new Promise(r => c.toBlob(r, 'image/jpeg', q));
+  } finally { URL.revokeObjectURL(u); }
+}
+let viewing = null, viewList = null;
+async function openViewer(id, list) { viewing = id; viewList = list; $('#vImg').src = await photoUrl(id); $('#viewer').classList.remove('hidden'); }
+$('#vClose').onclick = () => $('#viewer').classList.add('hidden');
+$('#vDel').onclick = async () => {
+  $('#viewer').classList.add('hidden');
+  if (!await ask('Slet foto', 'Fotoet slettes fra sagen.')) return;
+  const i = viewList.indexOf(viewing); if (i >= 0) viewList.splice(i, 1);
+  await phDel(viewing); touch(); render(stack.at(-1)); if (stack.at(-1) === 'scrPlan') showInspector();
+};
+
+/* ================= Låste filer: backup og flytning mellem enheder ================= */
+async function exportLocked(list, name) {
+  openSheet(`${sheetHead('Låst fil', 'Annuller', 'Lav fil')}<div class="sh-body">
+    <div class="group"><div class="row"><label>Adgangskode</label><input id="xp1" type="password" autocomplete="new-password" placeholder="Mindst 8 tegn"></div>
+    <div class="row"><label>Gentag</label><input id="xp2" type="password" autocomplete="new-password"></div></div>
+    <div class="group-f">Filen indeholder ${list.length === 1 ? 'sagen' : list.length + ' sager'} med fotos og kan kun åbnes med denne adgangskode. Send koden ad en anden vej end filen.</div></div>`);
+  bindSheetX();
+  setTimeout(() => $('#xp1')?.focus(), 380);
+  $('#shOk').onclick = async () => {
+    const p1 = $('#xp1').value, p2 = $('#xp2').value;
+    if (p1.length < 8) return toast('Adgangskoden skal være mindst 8 tegn');
+    if (p1 !== p2) return toast('Adgangskoderne er ikke ens');
+    closeSheet(); const done = busy('Låser filen…');
+    try {
+      const photos = {};
+      for (const s of list) for (const id of sagPhotos(s)) { const b = await photoBytes(id); if (b) photos[id] = b64(b); }
+      const salt = crypto.getRandomValues(new Uint8Array(16)), k = await deriveKey(p1, salt);
+      const box = await seal(k, TE.encode(JSON.stringify({ sager: list, photos })));
+      const out = JSON.stringify({ app: 'plantegning', v: 2, iter: ITER, salt: b64(salt), iv: b64(box.iv), data: b64(box.ct) });
+      const fname = (name.replace(/[^\wæøåÆØÅ -]/g, '').trim() || 'plantegning') + '.plantegning';
+      const file = new File([out], fname, { type: 'application/octet-stream' });
+      done();
+      if (navigator.canShare && navigator.canShare({ files: [file] })) await navigator.share({ files: [file] }).catch(() => {});
+      else { const a = document.createElement('a'); a.href = URL.createObjectURL(file); a.download = fname; a.click(); }
+    } catch (e) { console.error(e); done(); toast('Kunne ikke lave filen'); }
+  };
+}
+$('#fileImport').onchange = async e => {
+  const f = e.target.files[0]; e.target.value = ''; if (!f) return;
+  let pack; try { pack = JSON.parse(await f.text()); if (pack.app !== 'plantegning' || !pack.data) throw 0; } catch { return toast('Filen er ikke en Plantegning-fil'); }
+  openSheet(`${sheetHead('Åbn låst fil', 'Annuller', 'Åbn')}<div class="sh-body"><div class="group"><div class="row"><label>Adgangskode</label><input id="ip" type="password" autocomplete="off"></div></div></div>`);
+  bindSheetX(); setTimeout(() => $('#ip')?.focus(), 380);
+  $('#shOk').onclick = async () => {
+    const done = busy('Åbner…');
+    try {
+      const k = await deriveKey($('#ip').value, unb64(pack.salt), pack.iter || ITER);
+      const data = JSON.parse(TD.decode(await open_(k, { iv: unb64(pack.iv), ct: unb64(pack.data) })));
+      for (const [id, s] of Object.entries(data.photos || {})) await phSetRaw(id, await seal(KEY, unb64(s)));
+      let n = 0;
+      for (const s0 of data.sager || []) { const s = upgradeSag(s0); const i = sager.findIndex(x => x.id === s.id); i >= 0 ? sager[i] = s : sager.push(s); n++; }
+      await saveNow(); done(); closeSheet(); renderList(); toast(`${n} sag${n === 1 ? '' : 'er'} hentet`);
+    } catch (err) { done(); toast('Forkert adgangskode eller ødelagt fil'); }
+  };
+};
+
+/* ================= Geometri ================= */
+function foot(r) { const sw = (r.rot || 0) % 180 === 90; return { x: r.x, y: r.y, w: sw ? r.l : r.w, h: sw ? r.w : r.l }; }
+function rp(r, px, py) {   // rummets lokale punkt -> verden
+  let x, y;
+  switch (r.rot || 0) { case 90: x = r.l - py; y = px; break; case 180: x = r.w - px; y = r.l - py; break; case 270: x = py; y = r.w - px; break; default: x = px; y = py; }
+  return { x: r.x + x, y: r.y + y };
+}
+function toLocal(r, wx, wy) {  // verden -> rummets lokale punkt
+  const x = wx - r.x, y = wy - r.y;
+  switch (r.rot || 0) { case 90: return { x: y, y: r.l - x }; case 180: return { x: r.w - x, y: r.l - y }; case 270: return { x: r.w - y, y: x }; default: return { x, y }; }
+}
+function wallGeom(r, w) {
+  switch (w) {
+    case 'A': return { s: [0, 0], u: [1, 0], L: r.w, out: [0, -1] };
+    case 'B': return { s: [r.w, 0], u: [0, 1], L: r.l, out: [1, 0] };
+    case 'C': return { s: [0, r.l], u: [1, 0], L: r.w, out: [0, 1] };
+    case 'D': return { s: [0, 0], u: [0, 1], L: r.l, out: [-1, 0] };
+  }
+}
+function segDist(px, py, ax, ay, bx, by) {
+  const dx = bx - ax, dy = by - ay, L2 = dx * dx + dy * dy || 1;
+  const t = Math.max(0, Math.min(1, ((px - ax) * dx + (py - ay) * dy) / L2));
+  return { d: Math.hypot(px - (ax + dx * t), py - (ay + dy * t)), t };
+}
+const wlen = w => Math.hypot(w.x2 - w.x1, w.y2 - w.y1);
+function roomAtPoint(f, x, y) { for (let i = f.rooms.length - 1; i >= 0; i--) { const q = foot(f.rooms[i]); if (x >= q.x && x <= q.x + q.w && y >= q.y && y <= q.y + q.h) return f.rooms[i]; } return null; }
+
+/* ================= Farver og tema ================= */
+const PALETTE = ['#ff3b30', '#007aff', '#ff9500', '#34c759', '#af52de', '#ffcc00', '#8e8e93'];
+function colors(light) {
+  if (light) return { canvas: '#fff', grid: '#eef0f4', grid2: '#dde1e8', wall: '#1c1c1e', text: '#1c1c1e', dim: '#6e6e73', sel: '#007aff', door: '#ff9500', win: '#32ade6', item: '#3a3a3c', itemFill: '#fff', floor: 'rgba(28,28,30,.035)' };
+  const cs = getComputedStyle(document.documentElement), g = k => cs.getPropertyValue(k).trim();
+  const dark = matchMedia('(prefers-color-scheme: dark)').matches;
+  return { canvas: g('--canvas'), grid: g('--grid'), grid2: g('--grid2'), wall: g('--wall'), text: dark ? '#fff' : '#1c1c1e', dim: dark ? '#aeaeb2' : '#6e6e73', sel: g('--accent'),
+    door: '#ff9500', win: '#32ade6', item: dark ? '#d1d1d6' : '#3a3a3c', itemFill: dark ? '#2c2c2e' : '#fff', floor: dark ? 'rgba(255,255,255,.04)' : 'rgba(28,28,30,.035)' };
+}
+function hexA(c, a) { let h = c.replace('#', ''); if (h.length === 3) h = [...h].map(x => x + x).join(''); const n = parseInt(h, 16); return `rgba(${n >> 16},${n >> 8 & 255},${n & 255},${a})`; }
+const FONT = '-apple-system,BlinkMacSystemFont,"Helvetica Neue",Arial,sans-serif';
+function moistColor(v) { return v < settings.lowMax ? '#34c759' : v >= settings.highMin ? '#ff3b30' : '#ffb800'; }
+
+/* ================= Inventar-bibliotek ================= */
+// Hvert element tegnes i lokale cm (0..w, 0..d), væg-siden er y=0.
+const RR = (c, x, y, w, h, r) => { c.beginPath(); c.moveTo(x + r, y); c.arcTo(x + w, y, x + w, y + h, r); c.arcTo(x + w, y + h, x, y + h, r); c.arcTo(x, y + h, x, y, r); c.arcTo(x, y, x + w, y, r); c.closePath(); };
+function base(c, w, d, fill) { c.fillStyle = fill || c.$fill; c.fillRect(0, 0, w, d); c.strokeRect(0, 0, w, d); }
+function lbl(c, t, w, d, size) { const f = Math.min(size || 14, w / (t.length * .62), d * .5); if (f < 4) return; c.fillStyle = c.$ink; c.font = `700 ${f}px ${FONT}`; c.textAlign = 'center'; c.textBaseline = 'middle'; c.fillText(t, w / 2, d / 2 + f * .05); }
+const LIB = {
+  'Køkken': [
+    ['underskab', 'Underskab', 60, 60, (c, w, d) => base(c, w, d)],
+    ['overskab', 'Overskab', 60, 35, (c, w, d) => { c.setLineDash([5, 4]); c.strokeRect(0, 0, w, d); c.setLineDash([]); }],
+    ['vask', 'Vask', 80, 60, (c, w, d) => { base(c, w, d); RR(c, w * .12, d * .15, w * .76, d * .62, 8); c.stroke(); c.beginPath(); c.arc(w / 2, d * .46, 2.5, 0, 7); c.fillStyle = c.$ink; c.fill(); }],
+    ['kogeplade', 'Kogeplade', 60, 60, (c, w, d) => { base(c, w, d); for (const [a, b] of [[.3, .3], [.7, .3], [.3, .7], [.7, .7]]) { c.beginPath(); c.arc(w * a, d * b, Math.min(w, d) * .15, 0, 7); c.stroke(); } }],
+    ['ovn', 'Ovn', 60, 60, (c, w, d) => { base(c, w, d); lbl(c, 'OVN', w, d); }],
+    ['koel', 'Køleskab', 60, 65, (c, w, d) => { base(c, w, d); lbl(c, 'KØL', w, d); }],
+    ['opv', 'Opvaskemaskine', 60, 60, (c, w, d) => { base(c, w, d); lbl(c, 'OPV', w, d); }],
+    ['emh', 'Emhætte', 60, 50, (c, w, d) => { c.beginPath(); c.moveTo(0, 0); c.lineTo(w, 0); c.lineTo(w * .75, d); c.lineTo(w * .25, d); c.closePath(); c.fillStyle = c.$fill; c.fill(); c.stroke(); }],
+    ['oe', 'Køkkenø', 120, 90, (c, w, d) => base(c, w, d, c.$soft)],
+  ],
+  'Bad': [
+    ['toilet', 'Toilet', 40, 65, (c, w, d) => { c.fillStyle = c.$fill; RR(c, w * .05, 0, w * .9, d * .25, 3); c.fill(); c.stroke(); c.beginPath(); c.ellipse(w / 2, d * .62, w * .42, d * .35, 0, 0, 7); c.fill(); c.stroke(); }],
+    ['haandvask', 'Håndvask', 60, 45, (c, w, d) => { c.fillStyle = c.$fill; RR(c, 0, 0, w, d, 8); c.fill(); c.stroke(); c.beginPath(); c.ellipse(w / 2, d * .55, w * .33, d * .3, 0, 0, 7); c.stroke(); }],
+    ['bruser', 'Bruseniche', 90, 90, (c, w, d) => { base(c, w, d); c.beginPath(); c.moveTo(0, 0); c.lineTo(w, d); c.moveTo(w, 0); c.lineTo(0, d); c.stroke(); c.beginPath(); c.arc(w / 2, d / 2, 4, 0, 7); c.fillStyle = c.$ink; c.fill(); }],
+    ['badekar', 'Badekar', 170, 75, (c, w, d) => { c.fillStyle = c.$fill; RR(c, 0, 0, w, d, 10); c.fill(); c.stroke(); RR(c, w * .06, d * .14, w * .88, d * .72, d * .3); c.stroke(); }],
+    ['afloeb', 'Gulvafløb', 20, 20, (c, w, d) => { c.beginPath(); c.arc(w / 2, d / 2, w / 2, 0, 7); c.fillStyle = c.$fill; c.fill(); c.stroke(); c.beginPath(); c.moveTo(w * .2, d / 2); c.lineTo(w * .8, d / 2); c.moveTo(w / 2, d * .2); c.lineTo(w / 2, d * .8); c.stroke(); }],
+    ['vm', 'Vaskemaskine', 60, 60, (c, w, d) => { base(c, w, d); c.beginPath(); c.arc(w / 2, d / 2, w * .3, 0, 7); c.stroke(); }],
+    ['tt', 'Tørretumbler', 60, 60, (c, w, d) => { base(c, w, d); lbl(c, 'TT', w, d); }],
+  ],
+  'Installationer': [
+    ['radiator', 'Radiator', 100, 12, (c, w, d) => { c.fillStyle = '#ffe1cc'; c.fillRect(0, 0, w, d); c.strokeStyle = '#c25a00'; c.strokeRect(0, 0, w, d); }],
+    ['eltavle', 'El-tavle', 40, 15, (c, w, d) => { c.fillStyle = '#ffd60a'; c.fillRect(0, 0, w, d); c.strokeRect(0, 0, w, d); c.beginPath(); c.moveTo(w * .58, d * .1); c.lineTo(w * .42, d * .55); c.lineTo(w * .58, d * .5); c.lineTo(w * .45, d * .92); c.strokeStyle = '#1c1c1e'; c.stroke(); }],
+    ['stophane', 'Stophane', 20, 20, (c, w, d) => { c.beginPath(); c.arc(w / 2, d / 2, w / 2, 0, 7); c.fillStyle = c.$fill; c.fill(); c.strokeStyle = '#007aff'; c.stroke(); c.beginPath(); c.moveTo(w * .15, d / 2); c.lineTo(w * .85, d / 2); c.lineWidth *= 2; c.stroke(); }],
+    ['gulvvarme', 'Gulvvarme-fordeler', 40, 15, (c, w, d) => { c.fillStyle = c.$fill; c.fillRect(0, 0, w, d); c.strokeStyle = '#ff3b30'; c.strokeRect(0, 0, w, d); for (let x = w / 6; x < w; x += w / 6) { c.beginPath(); c.moveTo(x, 0); c.lineTo(x, d); c.stroke(); } }],
+    ['vent', 'Ventilation', 20, 20, (c, w, d) => { c.beginPath(); c.arc(w / 2, d / 2, w / 2, 0, 7); c.fillStyle = c.$fill; c.fill(); c.stroke(); c.beginPath(); c.moveTo(w * .15, d * .15); c.lineTo(w * .85, d * .85); c.moveTo(w * .85, d * .15); c.lineTo(w * .15, d * .85); c.stroke(); }],
+    ['vandvarmer', 'Vandvarmer', 55, 55, (c, w, d) => { c.beginPath(); c.arc(w / 2, d / 2, w / 2, 0, 7); c.fillStyle = c.$fill; c.fill(); c.stroke(); lbl(c, 'VV', w, d); }],
+    ['skorsten', 'Skorsten', 50, 50, (c, w, d) => { base(c, w, d, '#d1d1d6'); c.beginPath(); c.moveTo(0, 0); c.lineTo(w, d); c.stroke(); }],
+    ['trappe', 'Trappe', 100, 250, (c, w, d) => { base(c, w, d); for (let y = 25; y < d; y += 25) { c.beginPath(); c.moveTo(0, y); c.lineTo(w, y); c.stroke(); } c.beginPath(); c.moveTo(w / 2, d * .9); c.lineTo(w / 2, d * .1); c.lineTo(w * .4, d * .18); c.moveTo(w / 2, d * .1); c.lineTo(w * .6, d * .18); c.stroke(); }],
+  ],
+  'Stue og sove': [
+    ['sofa', 'Sofa', 200, 90, (c, w, d) => { base(c, w, d, c.$soft); c.strokeRect(0, 0, w, d * .25); c.strokeRect(0, d * .25, w * .1, d * .75); c.strokeRect(w * .9, d * .25, w * .1, d * .75); }],
+    ['bord', 'Bord', 140, 90, (c, w, d) => { c.fillStyle = c.$fill; RR(c, 0, 0, w, d, 6); c.fill(); c.stroke(); }],
+    ['stol', 'Stol', 45, 45, (c, w, d) => { c.fillStyle = c.$fill; RR(c, 0, 0, w, d, 6); c.fill(); c.stroke(); c.strokeRect(w * .1, 0, w * .8, d * .2); }],
+    ['dseng', 'Dobbeltseng', 180, 200, (c, w, d) => { base(c, w, d); c.strokeRect(w * .08, d * .04, w * .38, d * .14); c.strokeRect(w * .54, d * .04, w * .38, d * .14); c.beginPath(); c.moveTo(0, d * .3); c.lineTo(w, d * .3); c.stroke(); }],
+    ['eseng', 'Enkeltseng', 90, 200, (c, w, d) => { base(c, w, d); c.strokeRect(w * .12, d * .04, w * .76, d * .14); c.beginPath(); c.moveTo(0, d * .3); c.lineTo(w, d * .3); c.stroke(); }],
+    ['skab', 'Skab', 100, 60, (c, w, d) => { base(c, w, d, c.$soft); c.beginPath(); c.moveTo(0, d); c.lineTo(w, 0); c.stroke(); }],
+    ['reol', 'Reol', 80, 35, (c, w, d) => { base(c, w, d); for (let x = w / 4; x < w; x += w / 4) { c.beginPath(); c.moveTo(x, 0); c.lineTo(x, d); c.stroke(); } }],
+  ],
+};
+const ITEM = {}; for (const [cat, list] of Object.entries(LIB)) for (const [k, n, w, d, fn] of list) ITEM[k] = { k, n, w, d, fn, cat };
+const OPENINGS = [['door', 'Dør', 90], ['door2', 'Dobbeltdør', 150], ['window', 'Vindue', 120]];
+const MARKS = { photo: ['Fotopunkt', '#5856d6'], moist: ['Fugtmåling', '#007aff'], fugt: ['Fugt', '#007aff'], revne: ['Revne', '#ff9500'], skimmel: ['Skimmel', '#34c759'], sod: ['Brand/sod', '#1c1c1e'], note: ['Note', '#8e8e93'] };
+
+/* ================= Tegning ================= */
+function prepItemCtx(ctx, col, s) { ctx.$fill = col.itemFill; ctx.$soft = hexA(col.item, .1); ctx.$ink = col.item; ctx.strokeStyle = col.item; ctx.lineWidth = 1.6 / s; }
+function drawItem(ctx, it, v, col, sel) {
+  const def = ITEM[it.k]; if (!def) return;
+  ctx.save(); ctx.translate(it.x * v.s + v.ox, it.y * v.s + v.oy); ctx.rotate((it.rot || 0) * Math.PI / 180); ctx.scale(v.s, v.s);
+  ctx.translate(-it.w / 2, -it.d / 2); prepItemCtx(ctx, col, v.s);
+  def.fn(ctx, it.w, it.d);
+  if (sel) { ctx.strokeStyle = col.sel; ctx.lineWidth = 2.5 / v.s; ctx.setLineDash([6 / v.s, 4 / v.s]); ctx.strokeRect(-4 / v.s, -4 / v.s, it.w + 8 / v.s, it.d + 8 / v.s); ctx.setLineDash([]); }
+  ctx.restore();
+}
+// Dør / vindue på en væg. at(d, k) giver skærmpunkt: d langs væggen, k udad fra væggens inderside.
+function drawOpening(ctx, at, o, t, lw, col, s) {
+  const h = t / 2, a = at(o.pos, h), b = at(o.pos + o.width, h);
+  ctx.beginPath(); ctx.moveTo(a.x, a.y); ctx.lineTo(b.x, b.y); ctx.lineWidth = lw + 2; ctx.strokeStyle = col.canvas; ctx.lineCap = 'butt'; ctx.stroke();
+  if (o.type === 'window') {
+    const a1 = at(o.pos, 0), b1 = at(o.pos + o.width, 0), a2 = at(o.pos, t), b2 = at(o.pos + o.width, t);
+    ctx.lineWidth = Math.max(1, lw * .2); ctx.strokeStyle = col.win;
+    ctx.beginPath(); ctx.moveTo(a1.x, a1.y); ctx.lineTo(b1.x, b1.y); ctx.lineTo(b2.x, b2.y); ctx.lineTo(a2.x, a2.y); ctx.closePath(); ctx.stroke();
+    ctx.beginPath(); ctx.moveTo(a.x, a.y); ctx.lineTo(b.x, b.y); ctx.stroke(); return;
+  }
+  const leaf = (hd, od, wdt) => {
+    const out = o.flip & 1, k = out ? t : 0, dir = out ? 1 : -1;
+    const hinge = at(hd, k), other = at(od, k), tip = at(hd, k + dir * wdt);
+    ctx.strokeStyle = col.door; ctx.lineWidth = Math.max(1.5, lw * .22);
+    ctx.beginPath(); ctx.moveTo(hinge.x, hinge.y); ctx.lineTo(tip.x, tip.y); ctx.stroke();
+    const a1 = Math.atan2(tip.y - hinge.y, tip.x - hinge.x), a2 = Math.atan2(other.y - hinge.y, other.x - hinge.x);
+    let dd = a2 - a1; while (dd > Math.PI) dd -= 2 * Math.PI; while (dd < -Math.PI) dd += 2 * Math.PI;
+    ctx.setLineDash([5, 4]); ctx.lineWidth = Math.max(1, lw * .12);
+    ctx.beginPath(); ctx.arc(hinge.x, hinge.y, wdt * s, a1, a2, dd < 0); ctx.stroke(); ctx.setLineDash([]);
+  };
+  if (o.type === 'door2') { const half = o.width / 2; leaf(o.pos, o.pos + half, half); leaf(o.pos + o.width, o.pos + half, half); }
+  else { const atEnd = o.flip & 2; leaf(atEnd ? o.pos + o.width : o.pos, atEnd ? o.pos : o.pos + o.width, o.width); }
+}
+function badge(ctx, x, y, text, color, fs = 12) {
+  ctx.font = `700 ${fs}px ${FONT}`; const w = Math.max(fs * 1.7, ctx.measureText(text).width + fs);
+  ctx.fillStyle = color; RR(ctx, x - w / 2, y - fs * .85, w, fs * 1.7, fs * .85); ctx.fill();
+  ctx.strokeStyle = '#fff'; ctx.lineWidth = 2; ctx.stroke();
+  ctx.fillStyle = '#fff'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.fillText(text, x, y + .5);
+}
+function drawRoom(ctx, r, v, col, opt = {}) {
+  const S = p => ({ x: p.x * v.s + v.ox, y: p.y * v.s + v.oy });
+  const P = (px, py) => S(rp(r, px, py));
+  const t = WALL, lw = Math.max(2.5, t * v.s), h = t / 2;
+  const poly = (pts) => { ctx.beginPath(); pts.forEach(([a, b], i) => { const p = P(a, b); i ? ctx.lineTo(p.x, p.y) : ctx.moveTo(p.x, p.y); }); ctx.closePath(); };
+  if (opt.layer !== 'top') {
+    poly([[0, 0], [r.w, 0], [r.w, r.l], [0, r.l]]); ctx.fillStyle = opt.selected ? hexA('#007aff', .1) : col.floor; ctx.fill();
+    return;
+  }
+  poly([[-h, -h], [r.w + h, -h], [r.w + h, r.l + h], [-h, r.l + h]]); ctx.lineJoin = 'miter'; ctx.lineWidth = lw; ctx.strokeStyle = opt.selected ? col.sel : col.wall; ctx.stroke();
+  // Farvede vægge
+  for (const [wl, mk] of Object.entries(r.wallMarks || {})) {
+    const g = wallGeom(r, wl), a = P(g.s[0] + g.out[0] * h, g.s[1] + g.out[1] * h), b = P(g.s[0] + g.u[0] * g.L + g.out[0] * h, g.s[1] + g.u[1] * g.L + g.out[1] * h);
+    ctx.beginPath(); ctx.moveTo(a.x, a.y); ctx.lineTo(b.x, b.y); ctx.lineWidth = lw + 1; ctx.strokeStyle = mk.color; ctx.lineCap = 'butt'; ctx.stroke();
+  }
+  if (opt.selWall) {
+    const g = wallGeom(r, opt.selWall), a = P(g.s[0], g.s[1]), b = P(g.s[0] + g.u[0] * g.L, g.s[1] + g.u[1] * g.L);
+    ctx.beginPath(); ctx.moveTo(a.x, a.y); ctx.lineTo(b.x, b.y); ctx.lineWidth = 3; ctx.strokeStyle = col.sel; ctx.stroke();
+    for (const p of [a, b]) { ctx.beginPath(); ctx.arc(p.x, p.y, 7, 0, 7); ctx.fillStyle = '#fff'; ctx.fill(); ctx.lineWidth = 3; ctx.stroke(); }
+  }
+  for (const o of r.openings || []) {
+    const g = wallGeom(r, o.wall);
+    drawOpening(ctx, (d, k) => P(g.s[0] + g.u[0] * d + g.out[0] * k, g.s[1] + g.u[1] * d + g.out[1] * k), o, t, lw, col, v.s);
+  }
+  const fs = opt.fs || 12;
+  ctx.font = `500 ${fs}px ${FONT}`; ctx.fillStyle = col.dim; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+  for (const w of opt.allDims ? ['A', 'B', 'C', 'D'] : ['A', 'D']) {
+    const g = wallGeom(r, w), off = opt.allDims ? t + fs * 1.1 / v.s : -(fs * 1.1 / v.s);
+    const mid = P(g.s[0] + g.u[0] * g.L / 2 + g.out[0] * off, g.s[1] + g.u[1] * g.L / 2 + g.out[1] * off);
+    const e1 = P(g.s[0], g.s[1]), e2 = P(g.s[0] + g.u[0] * g.L, g.s[1] + g.u[1] * g.L);
+    if (Math.hypot(e2.x - e1.x, e2.y - e1.y) < fs * 3.4) continue;
+    let ang = Math.atan2(e2.y - e1.y, e2.x - e1.x); if (ang > Math.PI / 2 + .01) ang -= Math.PI; if (ang < -Math.PI / 2 + .01) ang += Math.PI;
+    ctx.save(); ctx.translate(mid.x, mid.y); ctx.rotate(ang); ctx.fillText((opt.letters ? w + ': ' : '') + m(g.L) + ' m', 0, 0); ctx.restore();
+  }
+  if (opt.label !== false) {
+    const c = P(r.w / 2, r.l / 2), f = foot(r), maxW = Math.min(f.w, f.h) * v.s;
+    const nfs = Math.max(9, Math.min(opt.nameFs || 15, maxW / 5));
+    ctx.fillStyle = col.text; ctx.font = `600 ${nfs}px ${FONT}`; ctx.fillText(r.name, c.x, c.y - nfs * .6, f.w * v.s - 8);
+    ctx.fillStyle = col.dim; ctx.font = `${nfs * .85}px ${FONT}`; ctx.fillText(m2v(r.w * r.l) + ' m²', c.x, c.y + nfs * .65, f.w * v.s - 8);
+  }
+}
+function drawWall(ctx, w, v, col, opt = {}) {
+  const S = (x, y) => ({ x: x * v.s + v.ox, y: y * v.s + v.oy });
+  const a = S(w.x1, w.y1), b = S(w.x2, w.y2), lw = Math.max(2.5, WALL * v.s);
+  ctx.beginPath(); ctx.moveTo(a.x, a.y); ctx.lineTo(b.x, b.y); ctx.lineCap = 'square'; ctx.lineWidth = lw; ctx.strokeStyle = opt.selected ? col.sel : (w.mark ? w.mark.color : col.wall); ctx.stroke(); ctx.lineCap = 'butt';
+  const L = wlen(w) || 1, ux = (w.x2 - w.x1) / L, uy = (w.y2 - w.y1) / L, nx = -uy, ny = ux;
+  for (const o of w.openings || []) drawOpening(ctx, (d, k) => S(w.x1 + ux * d + nx * (k - WALL / 2), w.y1 + uy * d + ny * (k - WALL / 2)), o, WALL, lw, col, v.s);
+  // Længde
+  const fs = opt.fs || 12, mid = S((w.x1 + w.x2) / 2 + nx * (WALL + fs * 1.1 / v.s), (w.y1 + w.y2) / 2 + ny * (WALL + fs * 1.1 / v.s));
+  if (L * v.s > fs * 3.4) {
+    let ang = Math.atan2(uy, ux); if (ang > Math.PI / 2 + .01) ang -= Math.PI; if (ang < -Math.PI / 2 + .01) ang += Math.PI;
+    ctx.save(); ctx.translate(mid.x, mid.y); ctx.rotate(ang); ctx.font = `500 ${fs}px ${FONT}`; ctx.fillStyle = col.dim; ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.fillText(m(L) + ' m', 0, 0); ctx.restore();
+  }
+  if (opt.selected) for (const p of [a, b]) { ctx.beginPath(); ctx.arc(p.x, p.y, 8, 0, 7); ctx.fillStyle = '#fff'; ctx.fill(); ctx.lineWidth = 3; ctx.strokeStyle = col.sel; ctx.stroke(); }
+}
+function drawArea(ctx, a, v, col, sel) {
+  const x = a.x * v.s + v.ox, y = a.y * v.s + v.oy, w = a.w * v.s, h = a.h * v.s;
+  ctx.save(); ctx.beginPath(); ctx.rect(x, y, w, h); ctx.clip();
+  ctx.fillStyle = hexA(a.color, .18); ctx.fillRect(x, y, w, h);
+  ctx.strokeStyle = hexA(a.color, .6); ctx.lineWidth = 1.5; ctx.beginPath();
+  for (let i = -h; i < w; i += 12) { ctx.moveTo(x + i, y + h); ctx.lineTo(x + i + h, y); }
+  ctx.stroke(); ctx.restore();
+  ctx.strokeStyle = sel ? col.sel : a.color; ctx.lineWidth = sel ? 2.5 : 1.5; ctx.setLineDash(sel ? [] : [6, 4]); ctx.strokeRect(x, y, w, h); ctx.setLineDash([]);
+}
+function drawMark(ctx, k, v, col, num, sel, fs = 12) {
+  const x = k.x * v.s + v.ox, y = k.y * v.s + v.oy, r = fs * 1.15;
+  if (k.type === 'photo') {
+    const a = (k.dir || 0) * Math.PI / 180 - Math.PI / 2;
+    ctx.beginPath(); ctx.moveTo(x, y); ctx.arc(x, y, r * 3.6, a - .45, a + .45); ctx.closePath(); ctx.fillStyle = 'rgba(88,86,214,.22)'; ctx.fill();
+  }
+  const color = k.type === 'moist' ? moistColor(k.value) : MARKS[k.type][1];
+  ctx.beginPath(); ctx.arc(x, y, r, 0, 7); ctx.fillStyle = color; ctx.fill(); ctx.lineWidth = sel ? 3.5 : 2.5; ctx.strokeStyle = sel ? col.sel : '#fff'; ctx.stroke();
+  ctx.fillStyle = '#fff'; ctx.font = `700 ${fs * (String(num).length > 2 ? .8 : 1)}px ${FONT}`; ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.fillText(num, x, y + .5);
+  if (k.type === 'moist') {
+    const t = String(k.value).replace('.', ',') + ' %'; ctx.font = `600 ${fs}px ${FONT}`; const w = ctx.measureText(t).width + fs;
+    ctx.fillStyle = col.canvas; RR(ctx, x + r + 3, y - fs * .85, w, fs * 1.7, fs * .85); ctx.fill(); ctx.strokeStyle = color; ctx.lineWidth = 2; ctx.stroke();
+    ctx.fillStyle = col.text; ctx.fillText(t, x + r + 3 + w / 2, y + .5);
+  }
+}
+/* Nummerering af alle skader i sagen (samme numre på tegning og i PDF) */
+function damageList(s) {
+  const out = [], photos = [];
+  s.floors.forEach((f, fi) => {
+    for (const a of f.areas) { const r = roomAtPoint(f, a.x + a.w / 2, a.y + a.h / 2); out.push({ c: a.c, fi, f, kind: 'area', ref: a, key: a.id, color: a.color, room: r?.name || '', desc: (s.legend[a.color] || 'Markering') + ' på gulv', size: m2v(a.w * a.h) + ' m²', area: a.w * a.h, surf: 'gulv', note: a.note }); }
+    for (const r of f.rooms) for (const [wl, mk] of Object.entries(r.wallMarks || {})) { const L = wallLen(r, wl), hh = mk.h || r.h || DEF_H; out.push({ c: mk.c, fi, f, kind: 'roomwall', ref: r, wl, key: r.id + ':' + wl, color: mk.color, room: r.name, desc: (s.legend[mk.color] || 'Markering') + ' i væg ' + wl, size: `${m(L)} × ${m(hh)} m = ${m2v(L * hh)} m²`, area: L * hh, surf: 'væg', note: mk.note }); }
+    for (const w of f.walls) if (w.mark) { const L = wlen(w), hh = w.mark.h || DEF_H, r = roomAtPoint(f, (w.x1 + w.x2) / 2, (w.y1 + w.y2) / 2); out.push({ c: w.mark.c, fi, f, kind: 'wall', ref: w, key: w.id, color: w.mark.color, room: r?.name || '', desc: (s.legend[w.mark.color] || 'Markering') + ' på væg', size: `${m(L)} × ${m(hh)} m = ${m2v(L * hh)} m²`, area: L * hh, surf: 'væg', note: w.mark.note }); }
+    for (const k of f.marks) { const r = roomAtPoint(f, k.x, k.y); if (k.type === 'photo') photos.push({ c: k.c, fi, f, ref: k, key: k.id, room: r?.name || '' }); else out.push({ c: k.c, fi, f, kind: 'mark', ref: k, key: k.id, color: k.type === 'moist' ? moistColor(k.value) : MARKS[k.type][1], room: r?.name || '', desc: MARKS[k.type][0] + (k.type === 'moist' ? '' : ''), size: k.type === 'moist' ? String(k.value).replace('.', ',') + ' %' : '', note: k.note }); }
+  });
+  out.sort((a, b) => a.c - b.c).forEach((e, i) => e.n = i + 1);
+  photos.sort((a, b) => a.c - b.c).forEach((e, i) => e.n = 'F' + (i + 1));
+  const map = new Map(); for (const e of [...out, ...photos]) map.set(e.key, e.n);
+  return { list: out, photos, map };
+}
+function drawFloor(ctx, f, v, col, opt = {}) {
+  const dl = damageList(sag), sel = opt.sel || {};
+  for (const r of f.rooms) drawRoom(ctx, r, v, col, { selected: sel.ref === r && sel.kind === 'room' });
+  for (const a of f.areas) drawArea(ctx, a, v, col, sel.ref === a);
+  for (const it of f.items) drawItem(ctx, it, v, col, sel.ref === it);
+  for (const r of f.rooms) drawRoom(ctx, r, v, col, { layer: 'top', fs: opt.fs, nameFs: opt.nameFs, selected: sel.ref === r && sel.kind === 'room', selWall: sel.ref === r && sel.kind === 'roomwall' ? sel.wl : null });
+  for (const w of f.walls) drawWall(ctx, w, v, col, { selected: sel.ref === w, fs: opt.fs });
+  const fs = opt.fs || 12;
+  // Numre på farvede flader og vægge
+  for (const a of f.areas) { const n = dl.map.get(a.id); badge(ctx, (a.x + a.w / 2) * v.s + v.ox, (a.y + a.h / 2) * v.s + v.oy, `${n} · ${m2v(a.w * a.h)} m²`, a.color, fs); }
+  for (const r of f.rooms) for (const [wl, mk] of Object.entries(r.wallMarks || {})) { const g = wallGeom(r, wl), p = rp(r, g.s[0] + g.u[0] * g.L / 2 - g.out[0] * 22, g.s[1] + g.u[1] * g.L / 2 - g.out[1] * 22); badge(ctx, p.x * v.s + v.ox, p.y * v.s + v.oy, String(dl.map.get(r.id + ':' + wl)), mk.color, fs); }
+  for (const w of f.walls) if (w.mark) badge(ctx, (w.x1 + w.x2) / 2 * v.s + v.ox, (w.y1 + w.y2) / 2 * v.s + v.oy, String(dl.map.get(w.id)), w.mark.color, fs);
+  for (const k of f.marks) drawMark(ctx, k, v, col, dl.map.get(k.id), sel.ref === k, fs);
+}
+function drawGrid(ctx, v, W, H, col) {
+  for (const [step, c] of [[50, col.grid], [100, col.grid2]]) {
+    if (step * v.s < 7) continue;
+    ctx.strokeStyle = c; ctx.lineWidth = 1; ctx.beginPath();
+    const x0 = Math.floor(-v.ox / v.s / step) * step, y0 = Math.floor(-v.oy / v.s / step) * step;
+    for (let x = x0; x * v.s + v.ox < W; x += step) { const X = Math.round(x * v.s + v.ox) + .5; ctx.moveTo(X, 0); ctx.lineTo(X, H); }
+    for (let y = y0; y * v.s + v.oy < H; y += step) { const Y = Math.round(y * v.s + v.oy) + .5; ctx.moveTo(0, Y); ctx.lineTo(W, Y); }
+    ctx.stroke();
+  }
+}
+function floorBounds(f) {
+  const xs = [], ys = [];
+  for (const r of f.rooms) { const q = foot(r); xs.push(q.x, q.x + q.w); ys.push(q.y, q.y + q.h); }
+  for (const w of f.walls) { xs.push(w.x1, w.x2); ys.push(w.y1, w.y2); }
+  for (const i of f.items) { xs.push(i.x - i.w / 2, i.x + i.w / 2); ys.push(i.y - i.d / 2, i.y + i.d / 2); }
+  for (const k of f.marks) { xs.push(k.x); ys.push(k.y); }
+  for (const a of f.areas) { xs.push(a.x, a.x + a.w); ys.push(a.y, a.y + a.h); }
+  if (!xs.length) return { x: -100, y: -100, w: 800, h: 800 };
+  const pad = 70, x = Math.min(...xs) - pad, y = Math.min(...ys) - pad;
+  return { x, y, w: Math.max(...xs) + pad - x, h: Math.max(...ys) + pad - y };
+}
+function fitView(b, W, H, margin = 20) { const s = Math.min((W - margin * 2) / b.w, (H - margin * 2) / b.h); return { s, ox: (W - b.w * s) / 2 - b.x * s, oy: (H - b.h * s) / 2 - b.y * s }; }
+
+/* ================= Tegne-skærmen ================= */
+let view = null, sel = null, tool = 'select', placing = null, paintColor = PALETTE[0], undoStack = [];
+const cv = $('#planCanvas');
+const TOOLS = [['select', 'Vælg', 'SELECT'], ['wall', 'Væg', 'WALL'], ['room', 'Rum', 'ROOM'], ['add', 'Indsæt', 'ADD'], ['paint', 'Farve', 'PAINT']];
+const HINTS = { select: 'Tryk for at vælge · træk for at flytte', wall: 'Træk for at tegne en væg', room: 'Træk for at tegne et rum', paint: 'Tryk på en væg eller træk på gulvet' };
+function openPlan() { sel = null; undoStack = []; view = null; tool = 'select'; placing = null; push('scrPlan'); setTimeout(() => { sizePlan(); fit(); renderPlanUI(); }, 40); }
+function renderPlanUI() {
+  if (!sag) return;
+  $('#floorTabs').innerHTML = sag.floors.map((f, i) => `<button data-fl="${i}" class="${i === floorIdx ? 'on' : ''}">${esc(f.name)}</button>`).join('');
+  $$('#floorTabs [data-fl]').forEach(b => b.onclick = () => { floorIdx = +b.dataset.fl; sel = null; undoStack = []; placing = null; renderPlanUI(); fit(); });
+  $('#planTitle').textContent = sag.name;
+  $('#tools').innerHTML = TOOLS.map(([k, n, i]) => `<button class="tool ${tool === k ? 'on' : ''}" data-tool="${k}">${ico(i)}${n}</button>`).join('');
+  $$('[data-tool]').forEach(b => b.onclick = () => setTool(b.dataset.tool));
+  $('#btnUndo').disabled = !undoStack.length;
+  $('#palette').classList.toggle('hidden', tool !== 'paint' || !!sel);
+  if (tool === 'paint') renderPalette();
+  setHint(placing ? placing.hint : HINTS[tool]);
+  showInspector();
+}
+let hintT;
+function setHint(t) { const h = $('#hint'); h.textContent = t || ''; h.style.opacity = t ? 1 : 0; clearTimeout(hintT); if (t && !placing) hintT = setTimeout(() => h.style.opacity = 0, 3500); }
+function setTool(k) {
+  placing = null;
+  if (k === 'add') { openInsert(); return; }
+  tool = k; sel = null; renderPlanUI(); drawPlan();
+}
+function renderPalette() {
+  $('#palette').innerHTML = PALETTE.map(c => `<button class="sw ${c === paintColor ? 'on' : ''}" data-c="${c}" style="background:${c}" aria-label="Farve"></button>`).join('') +
+    `<span style="font-size:13px;color:var(--dim);flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(sag.legend[paintColor] || 'Ingen betydning')}</span>`;
+  $$('#palette [data-c]').forEach(b => b.onclick = () => { paintColor = b.dataset.c; renderPalette(); });
+}
+function sizePlan() { const r = cv.getBoundingClientRect(), d = devicePixelRatio || 1; cv.width = r.width * d; cv.height = r.height * d; }
+function fit() {
+  const r = cv.getBoundingClientRect(); if (!r.width) return;
+  const wide = r.width >= 900;
+  const b = floorBounds(curFloor());
+  const top = 120, bottom = wide ? 40 : 110, right = wide && sel ? 360 : 0;
+  const v = fitView(b, r.width - right, r.height - top - bottom, 16);
+  v.s = Math.min(v.s, 2.5); v.oy += top; view = v; drawPlan();
+}
+new ResizeObserver(() => { if (stack.at(-1) === 'scrPlan') { sizePlan(); drawPlan(); } }).observe(cv);
+matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () => { drawPlan(); drawRoomPreview(); });
+$('#btnFit').onclick = fit;
+let drawQ = false;
+function drawPlan() { if (drawQ) return; drawQ = true; requestAnimationFrame(() => { drawQ = false; drawPlanNow(); }); }
+function drawPlanNow() {
+  if (!sag || !view || stack.at(-1) !== 'scrPlan') return;
+  const r = cv.getBoundingClientRect(), d = devicePixelRatio || 1, ctx = cv.getContext('2d');
+  ctx.setTransform(d, 0, 0, d, 0, 0);
+  const col = colors(); ctx.fillStyle = col.canvas; ctx.fillRect(0, 0, r.width, r.height);
+  drawGrid(ctx, view, r.width, r.height, col);
+  drawFloor(ctx, curFloor(), view, col, { sel: sel || {} });
+  if (draft) drawDraft(ctx, col);
+  const f = curFloor();
+  if (!f.rooms.length && !f.walls.length && !f.items.length) { ctx.fillStyle = col.dim; ctx.font = `15px ${FONT}`; ctx.textAlign = 'center'; ctx.fillText('Vælg "Rum" eller "Væg" og træk på tegningen', r.width / 2, r.height / 2); }
+}
+function drawDraft(ctx, col) {
+  const S = (x, y) => ({ x: x * view.s + view.ox, y: y * view.s + view.oy });
+  ctx.strokeStyle = col.sel; ctx.fillStyle = hexA('#007aff', .1); ctx.lineWidth = Math.max(2.5, WALL * view.s);
+  if (draft.type === 'wall') { const a = S(draft.x1, draft.y1), b = S(draft.x2, draft.y2); ctx.beginPath(); ctx.moveTo(a.x, a.y); ctx.lineTo(b.x, b.y); ctx.stroke(); label(ctx, (a.x + b.x) / 2, (a.y + b.y) / 2 - 22, m(Math.hypot(draft.x2 - draft.x1, draft.y2 - draft.y1)) + ' m'); }
+  else { const a = S(draft.x, draft.y); const w = draft.w * view.s, h = draft.h * view.s; ctx.lineWidth = draft.type === 'area' ? 2 : ctx.lineWidth; if (draft.type === 'area') { ctx.strokeStyle = paintColor; ctx.fillStyle = hexA(paintColor, .2); }
+    ctx.fillRect(a.x, a.y, w, h); ctx.strokeRect(a.x, a.y, w, h); label(ctx, a.x + w / 2, a.y + h / 2, `${m(draft.w)} × ${m(draft.h)} m · ${m2v(draft.w * draft.h)} m²`); }
+}
+function label(ctx, x, y, t) { ctx.font = `600 13px ${FONT}`; const w = ctx.measureText(t).width + 18; ctx.fillStyle = '#007aff'; RR(ctx, x - w / 2, y - 13, w, 26, 13); ctx.fill(); ctx.fillStyle = '#fff'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.fillText(t, x, y); }
+
+/* Fortryd */
+function snapUndo() { undoStack.push(JSON.stringify(curFloor())); if (undoStack.length > 60) undoStack.shift(); $('#btnUndo').disabled = false; }
+$('#btnUndo').onclick = undo;
+function undo() {
+  const s = undoStack.pop(); if (!s) return;
+  const f = curFloor(), o = JSON.parse(s); for (const k of ['rooms', 'walls', 'items', 'marks', 'areas']) f[k] = o[k];
+  sel = null; touch(); renderPlanUI(); drawPlan();
+}
+function changed() { touch(); drawPlan(); }
+
+/* Snap: gitter (5 cm), hjørner og vægendepunkter, 45°-vinkler */
+function snapPt(x, y, exclude) {
+  const f = curFloor(), th = 16 / view.s; let best = null, bd = th;
+  const cand = [];
+  for (const w of f.walls) if (w !== exclude) cand.push([w.x1, w.y1], [w.x2, w.y2]);
+  for (const r of f.rooms) { const q = foot(r), h = WALL / 2; cand.push([q.x - h, q.y - h], [q.x + q.w + h, q.y - h], [q.x - h, q.y + q.h + h], [q.x + q.w + h, q.y + q.h + h]); }
+  for (const [cx, cy] of cand) { const d = Math.hypot(cx - x, cy - y); if (d < bd) { bd = d; best = { x: cx, y: cy, snapped: true }; } }
+  return best || { x: Math.round(x / 5) * 5, y: Math.round(y / 5) * 5 };
+}
+function snapAngle(ax, ay, p) {
+  if (p.snapped) return p;
+  const dx = p.x - ax, dy = p.y - ay, L = Math.hypot(dx, dy), ang = Math.atan2(dy, dx), step = Math.PI / 4, k = Math.round(ang / step) * step;
+  if (Math.abs(ang - k) < .12) { const Ls = Math.round(L / 5) * 5; return { x: ax + Math.cos(k) * Ls, y: ay + Math.sin(k) * Ls }; }
+  return p;
+}
+
+/* Find det, der er under fingeren */
+function hitTest(px, py) {
+  const f = curFloor(), w = { x: (px - view.ox) / view.s, y: (py - view.oy) / view.s }, tol = 16 / view.s;
+  for (let i = f.marks.length - 1; i >= 0; i--) { const k = f.marks[i]; if (Math.hypot(k.x - w.x, k.y - w.y) < 20 / view.s) return { kind: 'mark', ref: k }; }
+  for (let i = f.items.length - 1; i >= 0; i--) {
+    const it = f.items[i], a = -(it.rot || 0) * Math.PI / 180, dx = w.x - it.x, dy = w.y - it.y;
+    const lx = dx * Math.cos(a) - dy * Math.sin(a), ly = dx * Math.sin(a) + dy * Math.cos(a);
+    if (Math.abs(lx) <= it.w / 2 + 6 / view.s && Math.abs(ly) <= it.d / 2 + 6 / view.s) return { kind: 'item', ref: it };
+  }
+  for (const wl of f.walls) if (segDist(w.x, w.y, wl.x1, wl.y1, wl.x2, wl.y2).d < tol) return { kind: 'wall', ref: wl };
+  let bestW = null;
+  for (let i = f.rooms.length - 1; i >= 0; i--) {
+    const r = f.rooms[i], l = toLocal(r, w.x, w.y), h = WALL / 2;
+    if (l.x < -WALL - tol || l.x > r.w + WALL + tol || l.y < -WALL - tol || l.y > r.l + WALL + tol) continue;
+    const d = { A: Math.abs(l.y + h), C: Math.abs(l.y - r.l - h), D: Math.abs(l.x + h), B: Math.abs(l.x - r.w - h) };
+    const inSpan = (wl) => (wl === 'A' || wl === 'C') ? l.x > -h && l.x < r.w + h : l.y > -h && l.y < r.l + h;
+    // afstand til rummets inderside afgør, hvilket rums væg der vælges
+    const di = { A: l.y, C: r.l - l.y, D: l.x, B: r.w - l.x };
+    for (const [k, v] of Object.entries(d)) if (v < tol && inSpan(k) && (!bestW || di[k] < bestW.di)) bestW = { kind: 'roomwall', ref: r, wl: k, di: di[k] };
+  }
+  if (bestW) return { kind: 'roomwall', ref: bestW.ref, wl: bestW.wl };
+  for (let i = f.areas.length - 1; i >= 0; i--) { const a = f.areas[i]; if (w.x >= a.x && w.x <= a.x + a.w && w.y >= a.y && w.y <= a.y + a.h) return { kind: 'area', ref: a }; }
+  const r = roomAtPoint(f, w.x, w.y); if (r) return { kind: 'room', ref: r };
+  return null;
+}
+// Nærmeste væg (til døre og vinduer)
+function nearestWall(wx, wy) {
+  const f = curFloor(), tol = 30 / view.s; let best = null, bd = tol;
+  for (const r of f.rooms) for (const wl of ['A', 'B', 'C', 'D']) {
+    const g = wallGeom(r, wl), a = rp(r, g.s[0], g.s[1]), b = rp(r, g.s[0] + g.u[0] * g.L, g.s[1] + g.u[1] * g.L), q = segDist(wx, wy, a.x, a.y, b.x, b.y);
+    if (q.d < bd) { bd = q.d; best = { room: r, wl, t: q.t * g.L, L: g.L }; }
+  }
+  for (const w of f.walls) { const q = segDist(wx, wy, w.x1, w.y1, w.x2, w.y2); if (q.d < bd) { bd = q.d; best = { wall: w, t: q.t * wlen(w), L: wlen(w) }; } }
+  return best;
+}
+
+/* Pegeredskab: tryk, træk, knib */
+const ptrs = new Map(); let gest = null, draft = null;
+const loc = e => { const r = cv.getBoundingClientRect(); return { x: e.clientX - r.left, y: e.clientY - r.top }; };
+const toW = p => ({ x: (p.x - view.ox) / view.s, y: (p.y - view.oy) / view.s });
+cv.addEventListener('pointerdown', e => {
+  if (!view) return; cv.setPointerCapture(e.pointerId); ptrs.set(e.pointerId, loc(e));
+  if (ptrs.size === 2) {
+    if (gest?.undoTaken && gest.moved) undo();
+    draft = null; const [a, b] = [...ptrs.values()];
+    gest = { pinch: true, d0: Math.hypot(a.x - b.x, a.y - b.y), m0: { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 }, v0: { ...view } }; return;
+  }
+  if (ptrs.size > 2) return;
+  const p = loc(e), w = toW(p);
+  gest = { p0: p, w0: w, moved: false, v0: { ...view } };
+  if (tool === 'select' && !placing) {
+    let h = hitTest(p.x, p.y);
+    if (sel?.kind === 'wall') { for (const end of [1, 2]) { const ex = sel.ref['x' + end], ey = sel.ref['y' + end]; if (Math.hypot(ex - w.x, ey - w.y) < 22 / view.s) h = { kind: 'wallend', ref: sel.ref, end }; } }
+    gest.hit = h;
+    if (h) gest.start = JSON.parse(JSON.stringify(h.kind === 'roomwall' ? { x: h.ref.x, y: h.ref.y } : h.ref));
+  }
+});
+cv.addEventListener('pointermove', e => {
+  if (!ptrs.has(e.pointerId) || !gest) return;
+  ptrs.set(e.pointerId, loc(e));
+  if (gest.pinch) {
+    if (ptrs.size < 2) return;
+    const [a, b] = [...ptrs.values()], d = Math.hypot(a.x - b.x, a.y - b.y), mm = { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 };
+    const s = Math.max(.03, Math.min(6, gest.v0.s * d / gest.d0)), wx = (gest.m0.x - gest.v0.ox) / gest.v0.s, wy = (gest.m0.y - gest.v0.oy) / gest.v0.s;
+    view = { s, ox: mm.x - wx * s, oy: mm.y - wy * s }; drawPlan(); return;
+  }
+  const p = loc(e), dx = p.x - gest.p0.x, dy = p.y - gest.p0.y;
+  if (!gest.moved && Math.hypot(dx, dy) < 6) return;
+  const first = !gest.moved; gest.moved = true;
+  const w = toW(p), dwx = w.x - gest.w0.x, dwy = w.y - gest.w0.y;
+  if (placing) return;
+  if (tool === 'wall') { const a = snapPt(gest.w0.x, gest.w0.y), b = snapAngle(a.x, a.y, snapPt(w.x, w.y)); draft = { type: 'wall', x1: a.x, y1: a.y, x2: b.x, y2: b.y }; drawPlan(); return; }
+  if (tool === 'room' || tool === 'paint') {
+    const a = { x: Math.round(Math.min(gest.w0.x, w.x) / 5) * 5, y: Math.round(Math.min(gest.w0.y, w.y) / 5) * 5 };
+    draft = { type: tool === 'room' ? 'room' : 'area', x: a.x, y: a.y, w: Math.round(Math.abs(dwx) / 5) * 5, h: Math.round(Math.abs(dwy) / 5) * 5 }; drawPlan(); return;
+  }
+  const h = gest.hit;
+  if (!h) { view = { ...gest.v0, ox: gest.v0.ox + dx, oy: gest.v0.oy + dy }; drawPlan(); return; }
+  if (first) { snapUndo(); gest.undoTaken = true; sel = h.kind === 'wallend' ? { kind: 'wall', ref: h.ref } : h.kind === 'roomwall' ? { kind: 'room', ref: h.ref } : h; hideInspector(); }
+  const st = gest.start, r5 = v => Math.round(v / 5) * 5;
+  switch (h.kind) {
+    case 'mark': case 'item': h.ref.x = r5(st.x + dwx); h.ref.y = r5(st.y + dwy); break;
+    case 'area': h.ref.x = r5(st.x + dwx); h.ref.y = r5(st.y + dwy); break;
+    case 'room': case 'roomwall': moveRoom(h.ref, st.x + dwx, st.y + dwy); break;
+    case 'wall': { const wl = h.ref; for (const k of ['x1', 'x2']) wl[k] = r5(st[k] + dwx); for (const k of ['y1', 'y2']) wl[k] = r5(st[k] + dwy); break; }
+    case 'wallend': { const wl = h.ref, o = h.end === 1 ? 2 : 1; const q = snapAngle(wl['x' + o], wl['y' + o], snapPt(st['x' + h.end] + dwx, st['y' + h.end] + dwy, wl)); wl['x' + h.end] = q.x; wl['y' + h.end] = q.y; break; }
+  }
+  drawPlan();
+});
+function endPtr(e) {
+  if (!ptrs.has(e.pointerId)) return;
+  ptrs.delete(e.pointerId);
+  if (!gest) return;
+  if (gest.pinch) { if (!ptrs.size) gest = null; return; }
+  const p = loc(e), w = toW(p), f = curFloor();
+  if (placing && !gest.moved) { place(w); gest = null; return; }
+  if (draft) {
+    const d = draft; draft = null;
+    if (d.type === 'wall' && Math.hypot(d.x2 - d.x1, d.y2 - d.y1) >= 20) { snapUndo(); const wl = { id: uid(), x1: d.x1, y1: d.y1, x2: d.x2, y2: d.y2, openings: [], mark: null, c: Date.now() }; f.walls.push(wl); sel = { kind: 'wall', ref: wl }; }
+    if (d.type === 'room' && d.w >= 50 && d.h >= 50) { snapUndo(); const r = addRoomAt({ x: d.x, y: d.y }, d.w, d.h); sel = { kind: 'room', ref: r }; }
+    if (d.type === 'area' && d.w >= 10 && d.h >= 10) { snapUndo(); const a = { id: uid(), x: d.x, y: d.y, w: d.w, h: d.h, color: paintColor, note: '', c: Date.now() }; f.areas.push(a); sel = { kind: 'area', ref: a }; }
+    gest = null; changed(); renderPlanUI(); return;
+  }
+  if (!gest.moved) {
+    const h = hitTest(p.x, p.y);
+    if (tool === 'paint' && h && (h.kind === 'roomwall' || h.kind === 'wall' || h.kind === 'area')) {
+      snapUndo();
+      if (h.kind === 'roomwall') { const cur = h.ref.wallMarks[h.wl]; if (cur && cur.color === paintColor) delete h.ref.wallMarks[h.wl]; else h.ref.wallMarks[h.wl] = { ...(cur || { h: null, note: '', c: Date.now() }), color: paintColor }; }
+      else if (h.kind === 'wall') { const cur = h.ref.mark; h.ref.mark = cur && cur.color === paintColor ? null : { ...(cur || { h: null, note: '', c: Date.now() }), color: paintColor }; }
+      else h.ref.color = paintColor;
+      sel = h; changed(); renderPlanUI();
+    } else { sel = h; renderPlanUI(); drawPlan(); }
+  } else if (gest.hit) { changed(); showInspector(); }
+  gest = null;
+}
+cv.addEventListener('pointerup', endPtr); cv.addEventListener('pointercancel', endPtr);
+cv.addEventListener('wheel', e => {
+  e.preventDefault(); if (!view) return;
+  const p = loc(e);
+  if (e.ctrlKey || Math.abs(e.deltaY) >= 40 && !e.deltaX) {
+    const k = Math.exp(-e.deltaY * (e.ctrlKey ? .01 : .0015)), s = Math.max(.03, Math.min(6, view.s * k)), wx = (p.x - view.ox) / view.s, wy = (p.y - view.oy) / view.s;
+    view = { s, ox: p.x - wx * s, oy: p.y - wy * s };
+  } else { view.ox -= e.deltaX; view.oy -= e.deltaY; }
+  drawPlan();
+}, { passive: false });
+document.addEventListener('keydown', e => {
+  if (stack.at(-1) !== 'scrPlan' || /INPUT|TEXTAREA/.test(document.activeElement?.tagName)) return;
+  if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z') { e.preventDefault(); undo(); }
+  else if ((e.key === 'Delete' || e.key === 'Backspace') && sel) { e.preventDefault(); deleteSel(); }
+  else if (e.key === 'Escape') { placing = null; sel = null; renderPlanUI(); drawPlan(); }
+  else if (e.key.toLowerCase() === 'r' && sel) rotateSel();
+});
+function moveRoom(r, x, y) {
+  const f = foot(r), th = 14 / view.s; let bx = Math.round(x / 5) * 5, by = Math.round(y / 5) * 5, dxB = th, dyB = th;
+  for (const o of curFloor().rooms) {
+    if (o === r) continue; const g = foot(o);
+    for (const cx of [g.x + g.w + WALL, g.x - WALL - f.w, g.x, g.x + g.w - f.w]) if (Math.abs(x - cx) < dxB) { dxB = Math.abs(x - cx); bx = cx; }
+    for (const cy of [g.y + g.h + WALL, g.y - WALL - f.h, g.y, g.y + g.h - f.h]) if (Math.abs(y - cy) < dyB) { dyB = Math.abs(y - cy); by = cy; }
+  }
+  r.x = bx; r.y = by;
+}
+
+/* ================= Indsæt ================= */
+let insCat = 'Døre og vinduer';
+function openInsert() {
+  const cats = ['Døre og vinduer', 'Skader og fotos', ...Object.keys(LIB)];
+  const body = () => {
+    let items;
+    if (insCat === 'Døre og vinduer') items = OPENINGS.map(([k, n]) => ({ k: 'op:' + k, n }));
+    else if (insCat === 'Skader og fotos') items = Object.entries(MARKS).map(([k, [n]]) => ({ k: 'mk:' + k, n }));
+    else items = LIB[insCat].map(([k, n]) => ({ k: 'it:' + k, n }));
+    return `${sheetHead('Indsæt')}<div class="sh-body"><div class="cats">${cats.map(c => `<button class="pill ${c === insCat ? 'on' : ''}" data-cat="${c}">${c}</button>`).join('')}</div>
+      <div class="items">${items.map(i => `<button data-ins="${i.k}"><canvas width="96" height="96"></canvas>${esc(i.n)}</button>`).join('')}</div></div>`;
+  };
+  const paint = () => {
+    $('#sheetBody').innerHTML = body(); bindSheetX();
+    $$('[data-cat]').forEach(b => b.onclick = () => { insCat = b.dataset.cat; paint(); });
+    $$('[data-ins]').forEach(b => { iconFor(b.dataset.ins, b.querySelector('canvas')); b.onclick = () => startPlacing(b.dataset.ins); });
+  };
+  openSheet(''); paint();
+}
+function iconFor(key, c) {
+  const ctx = c.getContext('2d'), col = colors(); ctx.clearRect(0, 0, 96, 96);
+  const [kind, k] = key.split(':');
+  if (kind === 'it') { const d = ITEM[k], s = 76 / Math.max(d.w, d.d); ctx.save(); ctx.translate(48 - d.w * s / 2, 48 - d.d * s / 2); ctx.scale(s, s); prepItemCtx(ctx, col, s); ctx.lineWidth = 2.2 / s; d.fn(ctx, d.w, d.d); ctx.restore(); }
+  else if (kind === 'mk') drawMark(ctx, { type: k, x: 0, y: 0, dir: 0, value: 28 }, { s: 1, ox: k === 'moist' ? 28 : 48, oy: k === 'photo' ? 66 : 48 }, col, k === 'photo' ? 'F' : k === 'moist' ? '' : '!', false, 16);
+  else {
+    const o = { type: k, pos: 14, width: 68, flip: 0 }, v = { s: 1 };
+    ctx.beginPath(); ctx.moveTo(6, 70); ctx.lineTo(90, 70); ctx.lineWidth = 8; ctx.strokeStyle = col.wall; ctx.stroke();
+    drawOpening(ctx, (d, kk) => ({ x: d, y: 66 + kk }), o, 8, 8, col, 1);
+  }
+}
+function startPlacing(key) {
+  closeSheet(); const [kind, k] = key.split(':');
+  const name = kind === 'it' ? ITEM[k].n : kind === 'mk' ? MARKS[k][0] : OPENINGS.find(o => o[0] === k)[1];
+  placing = { kind, k, hint: kind === 'op' ? `Tryk på en væg for at sætte ${name.toLowerCase()}` : `Tryk på tegningen for at placere: ${name}` };
+  tool = 'select'; sel = null; renderPlanUI(); $('#hint').style.opacity = 1;
+}
+function place(w) {
+  const f = curFloor(), { kind, k } = placing;
+  if (kind === 'op') {
+    const nw = nearestWall(w.x, w.y); if (!nw) { toast('Tryk tættere på en væg'); return; }
+    const width = Math.min(OPENINGS.find(o => o[0] === k)[2], nw.L);
+    const pos = Math.max(0, Math.min(nw.L - width, Math.round((nw.t - width / 2) / 5) * 5));
+    snapUndo();
+    const o = { id: uid(), type: k, pos, width, flip: 0 };
+    if (nw.room) { o.wall = nw.wl; nw.room.openings.push(o); sel = { kind: 'opening', ref: o, room: nw.room }; }
+    else { nw.wall.openings.push(o); sel = { kind: 'opening', ref: o, wall: nw.wall }; }
+  } else if (kind === 'it') {
+    const d = ITEM[k]; snapUndo();
+    const it = { id: uid(), k, x: Math.round(w.x / 5) * 5, y: Math.round(w.y / 5) * 5, w: d.w, d: d.d, rot: 0, c: Date.now() };
+    // læg det op ad nærmeste væg og drej det rigtigt
+    const nw = nearestWall(w.x, w.y);
+    if (nw?.room) { const g = wallGeom(nw.room, nw.wl), rr = nw.room.rot || 0, base = { A: 0, B: 90, C: 180, D: 270 }[nw.wl]; it.rot = (base + rr) % 360;
+      const p = rp(nw.room, g.s[0] + g.u[0] * nw.t - g.out[0] * d.d / 2, g.s[1] + g.u[1] * nw.t - g.out[1] * d.d / 2); it.x = Math.round(p.x); it.y = Math.round(p.y); }
+    f.items.push(it); sel = { kind: 'item', ref: it };
+  } else {
+    snapUndo();
+    const mk = { id: uid(), type: k, x: Math.round(w.x), y: Math.round(w.y), note: '', c: Date.now() };
+    if (k === 'photo') { mk.dir = 0; mk.photos = []; }
+    if (k === 'moist') mk.value = 0;
+    f.marks.push(mk); sel = { kind: 'mark', ref: mk };
+  }
+  placing = null; changed(); renderPlanUI();
+  if (sel?.kind === 'mark' && sel.ref.type === 'moist') setTimeout(() => { const i = $('#iVal'); i?.focus(); i?.select(); }, 100);
+}
+function deleteSel() {
+  if (!sel) return; const f = curFloor(); snapUndo();
+  const r = sel.ref;
+  switch (sel.kind) {
+    case 'room': f.rooms = f.rooms.filter(x => x !== r); break;
+    case 'roomwall': delete r.wallMarks[sel.wl]; break;
+    case 'wall': f.walls = f.walls.filter(x => x !== r); break;
+    case 'item': f.items = f.items.filter(x => x !== r); break;
+    case 'mark': f.marks = f.marks.filter(x => x !== r); break;
+    case 'area': f.areas = f.areas.filter(x => x !== r); break;
+    case 'opening': { const host = sel.room || sel.wall; host.openings = host.openings.filter(x => x !== r); break; }
+  }
+  sel = null; changed(); renderPlanUI();
+}
+function rotateSel() {
+  if (!sel) return; snapUndo();
+  if (sel.kind === 'item') sel.ref.rot = ((sel.ref.rot || 0) + 90) % 360;
+  if (sel.kind === 'room') { const r = sel.ref, f0 = foot(r), cx = f0.x + f0.w / 2, cy = f0.y + f0.h / 2; r.rot = ((r.rot || 0) + 90) % 360; const q = foot(r); r.x = Math.round((cx - q.w / 2) / 5) * 5; r.y = Math.round((cy - q.h / 2) / 5) * 5; }
+  if (sel.kind === 'mark' && sel.ref.type === 'photo') sel.ref.dir = ((sel.ref.dir || 0) + 45) % 360;
+  changed(); showInspector();
+}
+
+/* ================= Inspektør (det valgte) ================= */
+function hideInspector() { $('#insp').classList.add('hidden'); }
+function colorBlock(mk, onPick, onRemove, withHeight, hDefault, L) {
+  const legend = sag.legend[mk.color] || '';
+  return `<div class="fr">${PALETTE.map(c => `<button class="sw ${c === mk.color ? 'on' : ''}" data-pick="${c}" style="background:${c}" aria-label="Farve"></button>`).join('')}</div>
+    <div class="fr"><label>Betydning</label><input id="iLegend" value="${esc(legend)}" placeholder="Fx fugt i væg (gælder farven i hele sagen)"></div>
+    ${withHeight ? `<div class="fr"><label>Højde</label><input id="iMH" inputmode="decimal" value="${m(mk.h || hDefault)}"><span class="is">m</span><span class="is" style="margin-left:auto"><b id="iArea">${m2v(L * (mk.h || hDefault))}</b> m²</span></div>` : ''}
+    <div class="fr"><textarea id="iNote" placeholder="Note">${esc(mk.note || '')}</textarea></div>
+    ${onRemove ? '<div class="fr"><button class="ib red" id="iRemove">Fjern farve</button></div>' : ''}`;
+}
+function bindColor(mk, onRemove, hDefault, L) {
+  $$('#insp [data-pick]').forEach(b => b.onclick = () => { snapUndo(); mk.color = b.dataset.pick; changed(); showInspector(); });
+  const lg = $('#iLegend'); if (lg) lg.onchange = () => { const v = lg.value.trim(); if (v) sag.legend[mk.color] = v; else delete sag.legend[mk.color]; changed(); };
+  const mh = $('#iMH'); if (mh) mh.onchange = () => { const v = parseM(mh.value); if (v > 0) { mk.h = v; changed(); } $('#iArea').textContent = m2v(L * (mk.h || hDefault)); mh.value = m(mk.h || hDefault); };
+  const nt = $('#iNote'); if (nt) nt.onchange = () => { mk.note = nt.value; changed(); };
+  const rm = $('#iRemove'); if (rm) rm.onclick = () => { snapUndo(); onRemove(); changed(); showInspector(); };
+}
+function showInspector() {
+  const el = $('#insp');
+  if (!sel || stack.at(-1) !== 'scrPlan') { el.classList.add('hidden'); if (tool === 'paint') $('#palette').classList.remove('hidden'); return; }
+  $('#palette').classList.add('hidden');
+  const dl = damageList(sag), r = sel.ref; let h = '', after = () => {};
+  const head = (t, s, extra = '') => `<div class="ih"><div style="min-width:0"><div class="it">${t}</div><div class="is">${s}</div></div><div style="display:flex;gap:6px">${extra}<button class="xbtn" id="iClose" aria-label="Luk">${ico('X')}</button></div></div>`;
+  const delBtn = `<button class="ib red" id="iDel">${ico('TRASH')}Slet</button>`;
+  switch (sel.kind) {
+    case 'room':
+      h = head(esc(r.name), `${m(r.w)} × ${m(r.l)} m · ${m2v(r.w * r.l)} m² · højde ${m(r.h || DEF_H)} m`) +
+        `<div class="fr"><button class="ib solid" id="iEdit">${ico('EDIT')}Ret mål og døre</button><button class="ib" id="iRot">${ico('ROT')}Drej</button>${delBtn}</div>`;
+      after = () => { $('#iEdit').onclick = () => { room = r; renderRoom(); push('scrRoom'); }; $('#iRot').onclick = rotateSel; };
+      break;
+    case 'roomwall': {
+      const L = wallLen(r, sel.wl), mk = r.wallMarks[sel.wl];
+      h = head(`Væg ${sel.wl} · ${esc(r.name)}`, mk ? `Nr. ${dl.map.get(r.id + ':' + sel.wl)}` : 'Tryk på en farve for at markere væggen') +
+        `<div class="fr"><label>Længde</label><input id="iLen" inputmode="decimal" value="${m(L)}"><span class="is">m</span></div>` +
+        (mk ? colorBlock(mk, null, true, true, r.h || DEF_H, L) : `<div class="fr">${PALETTE.map(c => `<button class="sw" data-new="${c}" style="background:${c}" aria-label="Farve"></button>`).join('')}</div>`);
+      after = () => {
+        $('#iLen').onchange = () => { const v = parseM($('#iLen').value); if (v >= 20) { snapUndo(); r[(sel.wl === 'A' || sel.wl === 'C') ? 'w' : 'l'] = v; clampOpenings(r); changed(); } showInspector(); };
+        $$('#insp [data-new]').forEach(b => b.onclick = () => { snapUndo(); r.wallMarks[sel.wl] = { color: b.dataset.new, h: null, note: '', c: Date.now() }; changed(); showInspector(); });
+        if (mk) bindColor(mk, () => delete r.wallMarks[sel.wl], r.h || DEF_H, L);
+      };
+      break;
+    }
+    case 'wall': {
+      const L = wlen(r), mk = r.mark;
+      h = head('Væg', mk ? `Nr. ${dl.map.get(r.id)}` : 'Træk i prikkerne for at flytte enderne', delBtn) +
+        `<div class="fr"><label>Længde</label><input id="iLen" inputmode="decimal" value="${m(L)}"><span class="is">m</span></div>` +
+        (mk ? colorBlock(mk, null, true, true, DEF_H, L) : `<div class="fr">${PALETTE.map(c => `<button class="sw" data-new="${c}" style="background:${c}" aria-label="Farve"></button>`).join('')}</div>`);
+      after = () => {
+        $('#iLen').onchange = () => { const v = parseM($('#iLen').value); if (v >= 10) { snapUndo(); const ux = (r.x2 - r.x1) / L, uy = (r.y2 - r.y1) / L; r.x2 = r.x1 + ux * v; r.y2 = r.y1 + uy * v; changed(); } showInspector(); };
+        $$('#insp [data-new]').forEach(b => b.onclick = () => { snapUndo(); r.mark = { color: b.dataset.new, h: null, note: '', c: Date.now() }; changed(); showInspector(); });
+        if (mk) bindColor(mk, () => r.mark = null, DEF_H, L);
+      };
+      break;
+    }
+    case 'area':
+      h = head(`Gulv · nr. ${dl.map.get(r.id)}`, `${m(r.w)} × ${m(r.h)} m = <b>${m2v(r.w * r.h)} m²</b>`, delBtn) +
+        `<div class="fr"><label>Bredde</label><input id="iW" inputmode="decimal" value="${m(r.w)}"><label style="min-width:auto">Længde</label><input id="iH" inputmode="decimal" value="${m(r.h)}"></div>` + colorBlock(r, false, false);
+      after = () => {
+        for (const [id, k] of [['#iW', 'w'], ['#iH', 'h']]) $(id).onchange = () => { const v = parseM($(id).value); if (v >= 10) { snapUndo(); r[k] = v; changed(); } showInspector(); };
+        bindColor(r);
+      };
+      break;
+    case 'item':
+      h = head(esc(ITEM[r.k]?.n || 'Inventar'), `${m(r.w)} × ${m(r.d)} m`, delBtn) +
+        `<div class="fr"><label>Bredde</label><input id="iW" inputmode="decimal" value="${m(r.w)}"><label style="min-width:auto">Dybde</label><input id="iD" inputmode="decimal" value="${m(r.d)}"></div>
+        <div class="fr"><button class="ib" id="iRot">${ico('ROT')}Drej 90°</button></div>`;
+      after = () => { for (const [id, k] of [['#iW', 'w'], ['#iD', 'd']]) $(id).onchange = () => { const v = parseM($(id).value); if (v >= 5) { snapUndo(); r[k] = v; changed(); } showInspector(); }; $('#iRot').onclick = rotateSel; };
+      break;
+    case 'mark': {
+      const nm = MARKS[r.type][0], n = dl.map.get(r.id);
+      if (r.type === 'photo') {
+        h = head(`Fotopunkt ${n}`, 'Drej pilen mod det, du fotograferer', delBtn) +
+          `<div class="ithumbs">${r.photos.map(p => `<img data-ph="${p}" alt="">`).join('')}</div>
+          <div class="fr"><button class="ib solid" id="iCam">${ico('CAM')}Tag foto</button><button class="ib" id="iL" aria-label="Drej til venstre">↺ 45°</button><button class="ib" id="iR" aria-label="Drej til højre">↻ 45°</button></div>
+          <div class="fr"><textarea id="iNote" placeholder="Hvad viser fotoet?">${esc(r.note)}</textarea></div>`;
+        after = () => {
+          $$('#insp [data-ph]').forEach(async i => { i.src = await photoUrl(i.dataset.ph); i.onclick = () => openViewer(i.dataset.ph, r.photos); });
+          $('#iCam').onclick = () => pickPhotos(ids => { r.photos.push(...ids); changed(); showInspector(); });
+          $('#iL').onclick = () => { snapUndo(); r.dir = ((r.dir || 0) + 315) % 360; changed(); };
+          $('#iR').onclick = () => { snapUndo(); r.dir = ((r.dir || 0) + 45) % 360; changed(); };
+          $('#iNote').onchange = () => { r.note = $('#iNote').value; changed(); };
+        };
+      } else {
+        h = head(`${nm} · nr. ${n}`, r.type === 'moist' ? `Grøn under ${settings.lowMax} % · rød fra ${settings.highMin} %` : 'Træk for at flytte', delBtn) +
+          (r.type === 'moist' ? `<div class="fr"><label>Måling</label><input id="iVal" inputmode="decimal" value="${String(r.value).replace('.', ',')}"><span class="is">%</span></div>` : '') +
+          `<div class="fr"><textarea id="iNote" placeholder="Note">${esc(r.note)}</textarea></div>`;
+        after = () => {
+          const iv = $('#iVal'); if (iv) { iv.onchange = () => { const v = parseNum(iv.value); if (v >= 0) { r.value = v; changed(); } }; iv.onkeydown = e => { if (e.key === 'Enter') iv.blur(); }; }
+          $('#iNote').onchange = () => { r.note = $('#iNote').value; changed(); };
+        };
+      }
+      break;
+    }
+    case 'opening': {
+      const names = { door: 'Dør', door2: 'Dobbeltdør', window: 'Vindue' };
+      h = head(names[r.type], sel.room ? `Væg ${r.wall} · ${esc(sel.room.name)}` : 'På væg', delBtn) +
+        `<div class="fr"><label>Bredde</label><input id="iW" inputmode="decimal" value="${m(r.width)}"><span class="is">m</span></div>
+        <div class="fr"><label>Fra hjørnet</label><input id="iP" inputmode="decimal" value="${m(r.pos)}"><span class="is">m</span></div>
+        ${r.type !== 'window' ? `<div class="fr"><button class="ib" id="iHinge">Flyt hængsler</button><button class="ib" id="iSwing">Åbn ${r.flip & 1 ? 'ind' : 'ud'}</button></div>` : ''}`;
+      after = () => {
+        const host = sel.room || sel.wall, L = sel.room ? wallLen(sel.room, r.wall) : wlen(sel.wall);
+        const clamp = () => { r.width = Math.min(r.width, L); r.pos = Math.max(0, Math.min(r.pos, L - r.width)); };
+        $('#iW').onchange = () => { const v = parseM($('#iW').value); if (v > 0) { snapUndo(); r.width = v; clamp(); changed(); } showInspector(); };
+        $('#iP').onchange = () => { const v = parseM($('#iP').value); if (v >= 0) { snapUndo(); r.pos = v; clamp(); changed(); } showInspector(); };
+        if ($('#iHinge')) { $('#iHinge').onclick = () => { snapUndo(); r.flip ^= 2; changed(); }; $('#iSwing').onclick = () => { snapUndo(); r.flip ^= 1; changed(); showInspector(); }; }
+      };
+      break;
+    }
+  }
+  el.innerHTML = h; el.classList.remove('hidden');
+  $('#iClose').onclick = () => { sel = null; renderPlanUI(); drawPlan(); };
+  if ($('#iDel')) $('#iDel').onclick = deleteSel;
+  el.querySelectorAll('input').forEach(i => i.addEventListener('keydown', e => { if (e.key === 'Enter') i.blur(); }));
+  after();
+}
+
+/* ================= Indtal rum ================= */
+const NUMW = { nul:0, en:1, et:1, én:1, to:2, tre:3, fire:4, fem:5, seks:6, syv:7, otte:8, ni:9, ti:10 };
+function numsIn(t) {
+  // Finder tal og deres enhed. Hele tal på 30 eller mere uden komma regnes som cm.
+  const out = [], re = /(\d+(?:[.,]\d+)?)\s*(mm|millimeter|cm|centimeter|m\b|meter)?/g; let mm;
+  while ((mm = re.exec(t))) {
+    const raw = mm[1], v = parseFloat(raw.replace(',', '.')), u = mm[2] || '';
+    let cm = /^m(m|illi)/.test(u) ? v / 10 : /^c/.test(u) ? v : (/^m/.test(u) || /[.,]/.test(raw) || v < 30) ? v * 100 : v;
+    out.push({ cm: Math.round(cm * 10) / 10, at: mm.index, end: re.lastIndex });
+  }
+  return out;
+}
+function wallIn(t) {
+  const m1 = t.match(/væg(?:gen)?\s*(?:nummer\s*)?(a|be|b|ce|c|se|de|d)\b/);
+  if (m1) return ({ a: 'A', b: 'B', be: 'B', c: 'C', ce: 'C', se: 'C', d: 'D', de: 'D' })[m1[1]];
+  if (/øverst|top/.test(t)) return 'A';
+  if (/højre/.test(t)) return 'B';
+  if (/nederst|bund/.test(t)) return 'C';
+  if (/venstre/.test(t)) return 'D';
+  return 'A';
+}
+function parseSpeech(text) {
+  let t = ' ' + text.toLowerCase().replace(/\s+/g, ' ') + ' ';
+  t = t.replace(/(\d)\s*komma\s*(\d)/g, '$1,$2').replace(/\bkomma\b/g, ',');
+  t = t.replace(/\b(nul|en|et|én|to|tre|fire|fem|seks|syv|otte|ni|ti)\s*,\s*(\d)/g, (_, w, d) => NUMW[w] + ',' + d);
+  t = t.replace(/(\d),(\d+)\s*,\s*(?=\D)/g, '$1,$2 ').replace(/(\d)\.(\s)/g, '$1 .$2');
+  const chunks = t.split(/\bnyt rum\b|\bnæste rum\b|\n|;/).map(c => c.trim()).filter(Boolean);
+  const rooms = [];
+  for (const c of chunks) {
+    const parts = c.split(/(?=\b(?:dør|døre|døren|vindue|vinduer|vinduet)\b)/);
+    const head = parts.shift();
+    const nums = numsIn(head);
+    let name = (nums.length ? head.slice(0, nums[0].at) : head).replace(/\b(rum(met)?|det er|er|på|og)\b/g, ' ').replace(/[^\p{L}\d -]/gu, ' ').replace(/\s+/g, ' ').trim();
+    name = name ? name[0].toUpperCase() + name.slice(1) : '';
+    const r = { name, w: nums[0]?.cm, l: nums[1]?.cm, openings: [] };
+    let prev = head;
+    for (const p of parts) {
+      const type = /^dør/.test(p) ? 'door' : 'window';
+      const o = { type, wall: wallIn(p), width: null, pos: null };
+      const q = p.replace(/væg\s*\S+/, m => ' '.repeat(m.length)), ns = numsIn(q);
+      ns.forEach((n, i) => {
+        const after = q.slice(n.end, i + 1 < ns.length ? ns[i + 1].at : q.length), before = q.slice(Math.max(0, n.at - 5), n.at);
+        if (/fra/.test(after) || /fra\s*$/.test(before)) o.pos = n.cm; else if (o.width == null) o.width = n.cm; else if (o.pos == null) o.pos = n.cm;
+      });
+      // "to vinduer i væg A" giver to vinduer
+      const cnt = /^(døre|vinduer)/.test(p) ? (prev.match(/\b(\d|to|tre|fire|fem|seks)\s*$/) || [])[1] : null;
+      const k = cnt ? (+cnt || NUMW[cnt]) : 1;
+      for (let i = 0; i < Math.min(k, 6); i++) r.openings.push({ ...o });
+      prev = p;
+    }
+    if (r.name || r.w || r.openings.length) rooms.push(r);
+  }
+  return rooms;
+}
+// Gør det tolkede til rigtige rum med standardværdier
+function buildRoom(p, n) {
+  const r = { id: uid(), name: p.name || 'Rum ' + n, w: p.w >= 20 ? p.w : 300, l: p.l >= 20 ? p.l : (p.w >= 20 ? p.w : 400),
+    x: 0, y: 0, rot: 0, photos: [], openings: [], note: '' };
+  const byWall = {};
+  for (const o of p.openings) {
+    const L = (o.wall === 'A' || o.wall === 'C') ? r.w : r.l;
+    const op = { id: uid(), type: o.type, wall: o.wall, width: o.width > 0 ? o.width : (o.type === 'door' ? 90 : 120), pos: o.pos, flip: 0 };
+    op.width = Math.min(op.width, L);
+    (byWall[o.wall] ||= []).push(op); r.openings.push(op);
+  }
+  // Uden afstand: fordel jævnt på væggen
+  for (const [w, list] of Object.entries(byWall)) {
+    const L = (w === 'A' || w === 'C') ? r.w : r.l, free = list.filter(o => o.pos == null);
+    free.forEach((o, i) => o.pos = Math.round(L * (i + 1) / (free.length + 1) - o.width / 2));
+  }
+  clampOpenings(r);
+  return r;
+}
+
+function speakRoom() {
+  openSheet(`${sheetHead('Indtal rum', 'Annuller', 'Tilføj')}<div class="sh-body">
+    <div class="group"><div class="row"><textarea id="spText" placeholder="Tryk på mikrofonen på tastaturet og sig fx: Køkken 3,45 gange 4,10, dør i væg D, vindue i væg A"></textarea></div></div>
+    <div class="group-f">Sig <b>"nyt rum"</b> mellem flere rum. Døre og vinduer: sig væggen (A, B, C, D), evt. bredden og <b>"fra hjørnet"</b>. Rummene lægges på etagen "${esc(curFloor().name)}".</div>
+    <div class="group-h">Appen forstår</div><div class="group" id="spOut"><div class="row v">Intet endnu</div></div></div>`);
+  bindSheetX();
+  const ta = $('#spText'), out = $('#spOut');
+  ta.addEventListener('input', () => {
+    const list = parseSpeech(ta.value), base = curFloor().rooms.length;
+    out.innerHTML = list.length ? list.map((p, i) => { const r = buildRoom(p, base + i + 1), miss = !(p.w >= 20 && p.l >= 20);
+      const d = r.openings.filter(o => o.type !== 'window'), w = r.openings.filter(o => o.type === 'window');
+      return `<div class="row tall"><span class="ibox" style="background:${miss ? '#ff9500' : 'var(--green)'}">${ico('ROOM')}</span><div class="grow"><div class="t">${esc(r.name)} · ${m(r.w)} × ${m(r.l)} m</div>
+        <div class="s">${miss ? 'Mangler mål – standard bruges' : m2v(r.w * r.l) + ' m²'}${d.length ? ' · Dør: ' + d.map(o => o.wall).join(', ') : ''}${w.length ? ' · Vindue: ' + w.map(o => o.wall).join(', ') : ''}</div></div></div>`; }).join('') : '<div class="row v">Intet endnu</div>';
+  });
+  $('#shOk').onclick = () => {
+    const list = parseSpeech(ta.value); if (!list.length) return toast('Sig eller skriv et rum først');
+    list.forEach(p => { const r = buildRoom(p, curFloor().rooms.length + 1); Object.assign(r, nextSpot(), { h: DEF_H, wallMarks: {}, c: Date.now() }); curFloor().rooms.push(r); });
+    touch(); closeSheet(); renderSag(); toast(list.length === 1 ? '1 rum tilføjet' : list.length + ' rum tilføjet');
+  };
+  setTimeout(() => ta.focus(), 380);
+}
+
+/* ================= PDF ================= */
+const PW = 1240, PH = 1754;
+function pageCanvas() { const c = document.createElement('canvas'); c.width = PW; c.height = PH; const x = c.getContext('2d'); x.fillStyle = '#fff'; x.fillRect(0, 0, PW, PH); return [c, x]; }
+function header(x, title, n, total) {
+  x.fillStyle = '#1c1c1e'; x.textAlign = 'left'; x.textBaseline = 'alphabetic';
+  x.font = `700 44px ${FONT}`; x.fillText(title, 90, 130, PW - 180);
+  x.font = `400 22px ${FONT}`; x.fillStyle = '#6e6e73';
+  x.fillText([sag.name, sag.address, sag.info.claim ? 'Skadesnr. ' + sag.info.claim : '', dateDk(sag.date)].filter(Boolean).join('  ·  '), 90, 170, PW - 180);
+  x.fillStyle = '#d1d1d6'; x.fillRect(90, 192, PW - 180, 2);
+  x.font = `400 18px ${FONT}`; x.fillStyle = '#8e8e93'; x.textAlign = 'right'; x.fillText(`Side ${n} af ${total}`, PW - 90, PH - 60);
+  x.textAlign = 'left'; x.fillText('Mål er indvendige mål i meter. Tegningen er vejledende.', 90, PH - 60);
+}
+function wrap(x, text, maxW) { const out = []; for (const para of String(text).split('\n')) { let line = ''; for (const w of para.split(' ')) { const t = line ? line + ' ' + w : w; if (x.measureText(t).width > maxW && line) { out.push(line); line = w; } else line = t; } out.push(line); } return out; }
+async function buildPages(withPhotos) {
+  const pages = [], titles = [], col = colors(true), dl = damageList(sag);
+  // Tegning pr. etage
+  sag.floors.forEach(f => {
+    if (!f.rooms.length && !f.walls.length && !f.items.length && !f.marks.length) return;
+    const [c, x] = pageCanvas(); pages.push(c); titles.push('Plantegning · ' + f.name);
+    const area = { x: 90, y: 230, w: PW - 180, h: PH - 470 }, b = floorBounds(f), v = fitView(b, area.w, area.h, 0); v.s = Math.min(v.s, 2.6);
+    const v2 = { s: v.s, ox: area.x + (area.w - b.w * v.s) / 2 - b.x * v.s, oy: area.y + (area.h - b.h * v.s) / 2 - b.y * v.s };
+    drawFloor(x, f, v2, col, { fs: 17, nameFs: 24 });
+    // Forklaring
+    let lx = 90, ly = PH - 190; x.font = `400 19px ${FONT}`; x.textBaseline = 'middle';
+    const used = new Set(); for (const e of dl.list) if (e.f === f && e.kind !== 'mark') used.add(e.color);
+    const legend = [...used].map(cl => [cl, sag.legend[cl] || 'Markering']);
+    if (f.marks.some(k => k.type === 'moist')) legend.push(['#34c759', `Fugt under ${settings.lowMax} %`], ['#ffb800', `Fugt ${settings.lowMax}–${settings.highMin} %`], ['#ff3b30', `Fugt fra ${settings.highMin} %`]);
+    if (f.marks.some(k => k.type === 'photo')) legend.push(['#5856d6', 'Fotopunkt (pil = retning)']);
+    for (const t of ['fugt', 'revne', 'skimmel', 'sod', 'note']) if (f.marks.some(k => k.type === t)) legend.push([MARKS[t][1], MARKS[t][0]]);
+    for (const [cl, t] of legend) { const w = x.measureText(t).width + 50; if (lx + w > PW - 90) { lx = 90; ly += 34; } x.fillStyle = cl; x.beginPath(); x.arc(lx + 10, ly, 10, 0, 7); x.fill(); x.fillStyle = '#1c1c1e'; x.textAlign = 'left'; x.fillText(t, lx + 28, ly); lx += w; }
+    // Målestok
+    const L = 100 * v2.s, by = PH - 110; x.fillStyle = '#1c1c1e'; x.fillRect(90, by, L / 2, 8); x.strokeStyle = '#1c1c1e'; x.lineWidth = 2; x.strokeRect(90, by, L, 8);
+    x.font = `400 17px ${FONT}`; x.textBaseline = 'alphabetic'; x.fillText('0', 86, by - 8); x.fillText('1 m', 90 + L - 12, by - 8);
+    x.textAlign = 'right'; x.font = `600 22px ${FONT}`; x.fillText(`${f.rooms.length} rum · ${m2v(f.rooms.reduce((a, r) => a + r.w * r.l, 0))} m²`, PW - 90, by + 8); x.textAlign = 'left';
+  });
+  // Sagsoplysninger, rum og skadesliste (fortsætter på nye sider)
+  let [c, x] = pageCanvas(); pages.push(c); titles.push('Sag og skadesliste');
+  let y = 250;
+  const need = h => { if (y + h > PH - 110) { [c, x] = pageCanvas(); pages.push(c); titles.push('Skadesliste (fortsat)'); y = 250; } };
+  const H = t => { need(70); x.font = `700 26px ${FONT}`; x.fillStyle = '#1c1c1e'; x.textAlign = 'left'; x.textBaseline = 'alphabetic'; x.fillText(t, 90, y); y += 16; x.fillStyle = '#d1d1d6'; x.fillRect(90, y, PW - 180, 1.5); y += 34; };
+  const ROW = (cols, xs, bold, color) => { need(34); x.font = `${bold ? 600 : 400} 20px ${FONT}`; cols.forEach((t, i) => { x.fillStyle = i === 0 && color ? color : bold ? '#6e6e73' : '#1c1c1e'; x.fillText(String(t ?? ''), xs[i], y, (xs[i + 1] || PW - 90) - xs[i] - 14); }); y += 32; };
+  H('Sagsoplysninger');
+  for (const [k, l] of [['address', 'Adresse'], ...INFO.map(([k, l]) => [k, l])]) { const v = k === 'address' ? sag.address : sag.info[k]; if (v) ROW([l, v], [90, 330]); }
+  ROW(['Besigtiget', dateDk(sag.date)], [90, 330]);
+  if (sag.note) { y += 6; x.font = `400 20px ${FONT}`; for (const line of wrap(x, sag.note, PW - 180)) { need(30); x.fillStyle = '#3a3a3c'; x.fillText(line, 90, y); y += 30; } }
+  y += 24; H('Rum');
+  ROW(['Etage', 'Rum', 'Mål', 'Højde', 'Gulv'], [90, 300, 560, 820, 980], true);
+  for (const f of sag.floors) for (const r of f.rooms) ROW([f.name, r.name, `${m(r.w)} × ${m(r.l)} m`, m(r.h || DEF_H) + ' m', m2v(r.w * r.l) + ' m²'], [90, 300, 560, 820, 980]);
+  y += 24; H('Skadesliste');
+  if (!dl.list.length) ROW(['Ingen markeringer'], [90]);
+  else {
+    const xs = [90, 150, 450, 860];
+    ROW(['Nr.', 'Etage / rum', 'Beskrivelse', 'Omfang'], xs, true);
+    for (const e of dl.list) {
+      ROW([e.n, `${e.f.name}${e.room ? ' / ' + e.room : ''}`, e.desc, e.size], xs, false, e.color);
+      if (e.note) { x.font = `italic 18px ${FONT}`; for (const line of wrap(x, e.note, PW - 450 - 90)) { need(28); x.fillStyle = '#6e6e73'; x.fillText(line, 450, y - 4); y += 26; } }
+    }
+    // Summer pr. betydning
+    const sums = {}; for (const e of dl.list) if (e.area) { const k = (sag.legend[e.color] || 'Markering') + ' (' + e.surf + ')'; sums[k] = (sums[k] || 0) + e.area; }
+    if (Object.keys(sums).length) { y += 10; for (const [k, a] of Object.entries(sums)) ROW(['', 'I alt', k, m2v(a) + ' m²'], xs); }
+  }
+  if (dl.photos.length) { y += 10; ROW(['', 'Fotopunkter', dl.photos.map(p => p.n).join(', '), 'se fotos'], [90, 150, 450, 860]); }
+  // Fotos
+  if (withPhotos) {
+    const items = [];
+    for (const p of dl.photos) p.ref.photos.forEach((id, i) => items.push({ id, cap: `${p.n}${p.ref.photos.length > 1 ? '.' + (i + 1) : ''} · ${p.f.name}${p.room ? ' / ' + p.room : ''}${p.ref.note ? ' · ' + p.ref.note : ''}` }));
+    for (const f of sag.floors) for (const r of f.rooms) (r.photos || []).forEach((id, i) => items.push({ id, cap: `${f.name} / ${r.name} – foto ${i + 1}` }));
+    for (let i = 0; i < items.length; i += 4) {
+      const [pc, px] = pageCanvas(); pages.push(pc); titles.push('Fotos');
+      const cw = (PW - 180 - 30) / 2, ch = (PH - 240 - 160 - 30 - 80) / 2;
+      for (let j = 0; j < 4 && i + j < items.length; j++) {
+        const it = items[i + j], cx = 90 + (j % 2) * (cw + 30), cy = 240 + Math.floor(j / 2) * (ch + 70);
+        try { const img = await loadImg(await photoUrl(it.id)); const k = Math.min(cw / img.naturalWidth, ch / img.naturalHeight); const w = img.naturalWidth * k, h = img.naturalHeight * k; px.drawImage(img, cx + (cw - w) / 2, cy + (ch - h) / 2, w, h); } catch {}
+        px.fillStyle = '#3a3a3c'; px.font = `400 19px ${FONT}`; px.textAlign = 'center'; px.textBaseline = 'alphabetic'; px.fillText(it.cap, cx + cw / 2, cy + ch + 32, cw); px.textAlign = 'left';
+      }
+    }
+  }
+  pages.forEach((p, i) => header(p.getContext('2d'), titles[i], i + 1, pages.length));
+  return pages;
+}
+async function makePdf(canvases) {
+  const parts = [], offs = []; let len = 0;
+  const add = d => { const b = typeof d === 'string' ? TE.encode(d) : d; parts.push(b); len += b.length; };
+  const obj = (n, body) => { offs[n] = len; add(`${n} 0 obj\n`); body(); add('\nendobj\n'); };
+  add('%PDF-1.4\n%\xE2\xE3\xCF\xD3\n');
+  const n = canvases.length;
+  obj(1, () => add('<< /Type /Catalog /Pages 2 0 R >>'));
+  obj(2, () => add(`<< /Type /Pages /Count ${n} /Kids [${canvases.map((_, i) => (3 + i * 3) + ' 0 R').join(' ')}] >>`));
+  for (let i = 0; i < n; i++) {
+    const p = 3 + i * 3, cs = p + 1, im = p + 2, c = canvases[i];
+    const jpg = new Uint8Array(await (await new Promise(r => c.toBlob(r, 'image/jpeg', .9))).arrayBuffer());
+    obj(p, () => add(`<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595.28 841.89] /Resources << /XObject << /Im0 ${im} 0 R >> >> /Contents ${cs} 0 R >>`));
+    const content = 'q 595.28 0 0 841.89 0 0 cm /Im0 Do Q';
+    obj(cs, () => add(`<< /Length ${content.length} >>\nstream\n${content}\nendstream`));
+    obj(im, () => { add(`<< /Type /XObject /Subtype /Image /Width ${c.width} /Height ${c.height} /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /DCTDecode /Length ${jpg.length} >>\nstream\n`); add(jpg); add('\nendstream'); });
+  }
+  const total = 3 + n * 3, xref = len;
+  let xr = `xref\n0 ${total}\n0000000000 65535 f \n`; for (let i = 1; i < total; i++) xr += String(offs[i]).padStart(10, '0') + ' 00000 n \n';
+  add(xr + `trailer\n<< /Size ${total} /Root 1 0 R >>\nstartxref\n${xref}\n%%EOF`);
+  return new Blob(parts, { type: 'application/pdf' });
+}
+function sharePdf() {
+  if (!sag) return;
+  const nPhotos = sagPhotos(sag).length;
+  openSheet(`${sheetHead('Del PDF')}<div class="sh-body"><div class="group">
+      <button class="row tap link" id="pdfNo">${ico('FILE')}Tegning og skadesliste</button>
+      ${nPhotos ? `<button class="row tap link" id="pdfYes">${ico('CAM')}Med alle fotos (${nPhotos})</button>` : ''}</div>
+    <div class="group-f">PDF'en er ikke låst. Den indeholder kundens oplysninger, så send den kun til dem, der skal bruge den.</div></div>`);
+  bindSheetX();
+  const go = async withPhotos => {
+    closeSheet(); const done = busy('Laver PDF…');
+    try {
+      const pdf = await makePdf(await buildPages(withPhotos));
+      const name = (sag.name.replace(/[^\wæøåÆØÅ -]/g, '').trim() || 'Plantegning') + '.pdf';
+      const file = new File([pdf], name, { type: 'application/pdf' }); done();
+      if (navigator.canShare && navigator.canShare({ files: [file] })) { try { await navigator.share({ files: [file], title: name }); } catch (e) { if (e.name !== 'AbortError') toast('Deling mislykkedes'); } }
+      else { const a = document.createElement('a'); a.href = URL.createObjectURL(pdf); a.download = name; a.click(); }
+    } catch (e) { done(); console.error(e); toast('Kunne ikke lave PDF'); }
+  };
+  $('#pdfNo').onclick = () => go(false);
+  if ($('#pdfYes')) $('#pdfYes').onclick = () => go(true);
+}
+$('#btnPlanShare').onclick = sharePdf;
+
+/* ================= Start ================= */
+(async () => {
+  try { const salt = await kvGet('salt'); showLock(salt ? 'unlock' : 'setup'); }
+  catch (e) { document.body.innerHTML = '<p style="padding:40px;text-align:center">Appen kan ikke gemme data i denne browser (fx privat tilstand).</p>'; }
+})();
+if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
+</script>
+</body>
+</html>
