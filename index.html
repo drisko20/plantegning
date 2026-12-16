@@ -1,8 +1,14 @@
 <!doctype html>
 <!--
   Plantegning – webapp til besigtigelser
-  Version 2.0.3 (16.12.2026)
+  Version 2.0.4 (16.12.2026)
   Ændringslog:
+  2.0.4  Gulvmarkeringer viser kun farven, ingen nummer eller m² (det står i skadeslisten).
+         Mindre cirkler for fugt, skader og fotos.
+         Kopiér rum: vælg et rum og tryk Kopiér (Ctrl+D på PC).
+         Væg i fri hånd (fx runde vægge): vælg Væg og Fri hånd.
+         Ret rummets navn direkte, når rummet er valgt.
+         Fri hånd: tegn skæve områder på gulvet med Farve og Fri hånd.
   2.0.3  Tegningen har altid hvid baggrund, også i mørk tilstand og i Brave/Chrome med tvungen mørk tilstand.
   2.0.2  Ingen nummer-cirkler på farvede vægge (de står med farve i skadeslisten).
          Efter du har tegnet en væg eller et rum, skifter appen selv til "Vælg".
@@ -163,6 +169,10 @@ svg{display:block}
 .undo{width:66px;height:66px;border-radius:33px;color:var(--accent)}
 .undo:disabled{color:var(--dim);opacity:.5}
 .palette{position:absolute;z-index:6;left:max(14px,env(safe-area-inset-left));right:max(14px,env(safe-area-inset-right));bottom:calc(env(safe-area-inset-bottom) + 90px);border-radius:30px;padding:10px 14px;display:flex;gap:10px;align-items:center;justify-content:space-between}
+.palette{flex-wrap:wrap}
+.pmode{display:flex;background:rgba(118,118,128,.14);border-radius:10px;padding:2px;flex:none}
+.pmode button{min-height:34px;padding:0 12px;border-radius:8px;font-size:14px;font-weight:600;color:var(--text)}
+.pmode button.on{background:#fff;box-shadow:0 1px 4px rgba(0,0,0,.14);color:#007aff}
 .sw{width:34px;height:34px;border-radius:17px;border:3px solid rgba(255,255,255,.9);box-shadow:0 0 0 1px rgba(0,0,0,.15);flex:none}
 .sw.on{box-shadow:0 0 0 3px var(--accent)}
 .sw.none{background:conic-gradient(#ccc 0 25%,#fff 0 50%,#ccc 0 75%,#fff 0);}
@@ -291,7 +301,7 @@ svg{display:block}
     <button class="glass gbtn undo" id="btnUndo" aria-label="Fortryd" disabled>%I_UNDO%</button>
   </div>
   <button class="glass gbtn" id="btnFit" aria-label="Vis hele tegningen" style="position:absolute;z-index:5;right:max(14px,env(safe-area-inset-right));top:calc(env(safe-area-inset-top) + 112px)">%I_FIT%</button>
-  <div class="kbd">Rul for at zoome · højreklik-træk eller <b>Mellemrum</b>+træk for at flytte · <b>Ctrl</b>+<b>Z</b> fortryd · <b>Delete</b> slet · <b>Esc</b> fravælg</div>
+  <div class="kbd">Rul for at zoome · højreklik-træk eller <b>Mellemrum</b>+træk for at flytte · <b>Ctrl</b>+<b>Z</b> fortryd · <b>Ctrl</b>+<b>D</b> kopiér rum · <b>Delete</b> slet · <b>Esc</b> fravælg</div>
 </section>
 
 <div class="backdrop hidden" id="backdrop"></div>
@@ -308,7 +318,7 @@ svg{display:block}
 <div class="toast" id="toast"></div>
 <script>
 'use strict';
-const VERSION = '2.0.3';
+const VERSION = '2.0.4';
 const WALL = 10;          // vægtykkelse (cm)
 const DEF_H = 250;        // standard rumhøjde (cm)
 const ICONS = {
@@ -320,6 +330,7 @@ const ICONS = {
   ROOM:'<rect x="4" y="4" width="16" height="16" rx="1"/>', ADD:'<rect x="4" y="4" width="16" height="16" rx="3"/><path d="M12 8v8M8 12h8"/>',
   PAINT:'<path d="M4 15l7-11 9 9-7 7z"/><path d="M4 15c-1 2-1 5 2 5"/>', MIC:'<rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0014 0M12 18v3"/>',
   PLAN:'<rect x="3" y="3" width="18" height="18" rx="1.5"/><path d="M3 11h8V3M11 21v-6h10"/>', CAM:'<path d="M4 8h3l2-3h6l2 3h3v11H4z"/><circle cx="12" cy="13" r="3.5"/>',
+  COPY:'<rect x="8" y="8" width="12" height="12" rx="2"/><path d="M16 8V6a2 2 0 00-2-2H6a2 2 0 00-2 2v8a2 2 0 002 2h2"/>',
   ROT:'<path d="M20 11a8 8 0 10-2.3 5.7"/><path d="M20 4v7h-7"/>', LOCK:'<rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V8a4 4 0 018 0v3"/>',
   EDIT:'<path d="M4 20h4L19 9l-4-4L4 16v4z"/>', LAYERS:'<path d="M12 3l9 5-9 5-9-5z"/><path d="M3 13l9 5 9-5"/>', FILE:'<path d="M14 3H6v18h12V7z"/><path d="M14 3v4h4"/>',
   CHEV:'<path d="M1 1l6 6-6 6"/>'
@@ -897,6 +908,10 @@ function placeLbl(ctx, cands, ang, text, fs) {
   for (const p of cands) if (lblBox(p.x, p.y, c * w + s * h, s * w + c * h)) { ctx.save(); ctx.translate(p.x, p.y); ctx.rotate(ang); ctx.fillText(text, 0, 0); ctx.restore(); return true; }
   return false;
 }
+// Buede/frihånds-vægge: flere korte vægge med samme grp. Første væg i gruppen (master) bærer farvemarkeringen.
+function grpWalls(f, g) { return f.walls.filter(w => w.grp === g); }
+function grpMaster(f, w) { return w.grp ? f.walls.find(x => x.grp === w.grp) : w; }
+function grpLen(f, w) { return w.grp ? grpWalls(f, w.grp).reduce((a, x) => a + wlen(x), 0) : wlen(w); }
 function isPart(mk, L) { const [a, b] = segOf(mk, L); return a > .5 || b < L - .5; }
 function wallGeom(r, w) {
   switch (w) {
@@ -1061,37 +1076,47 @@ function drawRoom(ctx, r, v, col, opt = {}) {
 function drawWall(ctx, w, v, col, opt = {}) {
   const S = (x, y) => ({ x: x * v.s + v.ox, y: y * v.s + v.oy });
   const a = S(w.x1, w.y1), b = S(w.x2, w.y2), lw = Math.max(2.5, WALL * v.s);
-  ctx.beginPath(); ctx.moveTo(a.x, a.y); ctx.lineTo(b.x, b.y); ctx.lineCap = 'square'; ctx.lineWidth = lw; const wm = Object.values(fwMarks(w)), whole = wm.find(k => !isPart(k, wlen(w)));
+  ctx.beginPath(); ctx.moveTo(a.x, a.y); ctx.lineTo(b.x, b.y); ctx.lineCap = 'square'; ctx.lineWidth = lw; const wm = opt.master ? [] : Object.values(fwMarks(w)), whole = opt.master ? Object.values(fwMarks(opt.master))[0] : wm.find(k => !isPart(k, wlen(w)));
+  if (w.grp) { ctx.lineCap = 'round'; ctx.lineJoin = 'round'; }
   ctx.strokeStyle = opt.selected ? col.sel : (whole ? whole.color : col.wall); ctx.stroke(); ctx.lineCap = 'butt';
   const L = wlen(w) || 1, ux = (w.x2 - w.x1) / L, uy = (w.y2 - w.y1) / L, nx = -uy, ny = ux;
   for (const mk of wm) if (isPart(mk, L)) { const [s0, s1] = segOf(mk, L), p = S(w.x1 + ux * s0, w.y1 + uy * s0), q = S(w.x1 + ux * s1, w.y1 + uy * s1); ctx.beginPath(); ctx.moveTo(p.x, p.y); ctx.lineTo(q.x, q.y); ctx.lineWidth = lw + 1; ctx.strokeStyle = mk.color; ctx.stroke(); }
   for (const o of w.openings || []) drawOpening(ctx, (d, k) => S(w.x1 + ux * d + nx * (k - WALL / 2), w.y1 + uy * d + ny * (k - WALL / 2)), o, WALL, lw, col, v.s);
   // Længde
   const fs = opt.fs || 12, d0 = WALL + fs * 1.1 / v.s, at = (q, k) => S(w.x1 + ux * L * q + nx * k, w.y1 + uy * L * q + ny * k);
-  if (L * v.s > fs * 3.4) {
+  if (!w.grp && L * v.s > fs * 3.4) {
     let ang = Math.atan2(uy, ux); if (ang > Math.PI / 2 + .01) ang -= Math.PI; if (ang < -Math.PI / 2 + .01) ang += Math.PI;
     ctx.font = `500 ${fs}px ${FONT}`; ctx.fillStyle = col.dim; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
     placeLbl(ctx, [at(.5, d0), at(.5, -d0), at(.3, d0), at(.7, d0), at(.3, -d0), at(.7, -d0)], ang, m(L) + ' m', fs);
   }
-  if (opt.selected) for (const p of [a, b]) { ctx.beginPath(); ctx.arc(p.x, p.y, 8, 0, 7); ctx.fillStyle = '#fff'; ctx.fill(); ctx.lineWidth = 3; ctx.strokeStyle = col.sel; ctx.stroke(); }
+  if (opt.selected && !w.grp) for (const p of [a, b]) { ctx.beginPath(); ctx.arc(p.x, p.y, 8, 0, 7); ctx.fillStyle = '#fff'; ctx.fill(); ctx.lineWidth = 3; ctx.strokeStyle = col.sel; ctx.stroke(); }
 }
+// Gulvmarkering: firkant (x, y, w, h) eller fri hånd (pts relativt til x, y)
+function areaM2(a) { if (!a.pts) return a.w * a.h; let s = 0; for (let i = 0; i < a.pts.length; i++) { const [x1, y1] = a.pts[i], [x2, y2] = a.pts[(i + 1) % a.pts.length]; s += x1 * y2 - x2 * y1; } return Math.abs(s) / 2; }
+function inArea(a, x, y) {
+  if (x < a.x || x > a.x + a.w || y < a.y || y > a.y + a.h) return false; if (!a.pts) return true;
+  let c = false; const px = x - a.x, py = y - a.y; for (let i = 0, j = a.pts.length - 1; i < a.pts.length; j = i++) { const [xi, yi] = a.pts[i], [xj, yj] = a.pts[j]; if ((yi > py) !== (yj > py) && px < (xj - xi) * (py - yi) / (yj - yi) + xi) c = !c; } return c;
+}
+function areaPath(ctx, a, v) { ctx.beginPath(); if (!a.pts) { ctx.rect(a.x * v.s + v.ox, a.y * v.s + v.oy, a.w * v.s, a.h * v.s); return; } a.pts.forEach(([px, py], i) => { const X = (a.x + px) * v.s + v.ox, Y = (a.y + py) * v.s + v.oy; i ? ctx.lineTo(X, Y) : ctx.moveTo(X, Y); }); ctx.closePath(); }
+function areaCenter(a) { if (!a.pts) return { x: a.x + a.w / 2, y: a.y + a.h / 2 }; let sx = 0, sy = 0; for (const [px, py] of a.pts) { sx += px; sy += py; } const c = { x: a.x + sx / a.pts.length, y: a.y + sy / a.pts.length }; return inArea(a, c.x, c.y) ? c : { x: a.x + a.pts[0][0], y: a.y + a.pts[0][1] }; }
 function drawArea(ctx, a, v, col, sel) {
   const x = a.x * v.s + v.ox, y = a.y * v.s + v.oy, w = a.w * v.s, h = a.h * v.s;
-  ctx.save(); ctx.beginPath(); ctx.rect(x, y, w, h); ctx.clip();
+  ctx.save(); areaPath(ctx, a, v); ctx.clip();
   ctx.fillStyle = hexA(a.color, .18); ctx.fillRect(x, y, w, h);
   ctx.strokeStyle = hexA(a.color, .6); ctx.lineWidth = 1.5; ctx.beginPath();
   for (let i = -h; i < w; i += 12) { ctx.moveTo(x + i, y + h); ctx.lineTo(x + i + h, y); }
   ctx.stroke(); ctx.restore();
-  ctx.strokeStyle = sel ? col.sel : a.color; ctx.lineWidth = sel ? 2.5 : 1.5; ctx.setLineDash(sel ? [] : [6, 4]); ctx.strokeRect(x, y, w, h); ctx.setLineDash([]);
+  ctx.strokeStyle = sel ? col.sel : a.color; ctx.lineWidth = sel ? 2.5 : 1.5; ctx.setLineDash(sel ? [] : [6, 4]); areaPath(ctx, a, v); ctx.stroke(); ctx.setLineDash([]);
 }
 function drawMark(ctx, k, v, col, num, sel, fs = 12, noLabel) {
+  if (!noLabel) fs *= .72;   // små markeringer på tegningen
   const x = k.x * v.s + v.ox, y = k.y * v.s + v.oy, r = fs * .85;
   if (k.type === 'photo') {
     const a = (k.dir || 0) * Math.PI / 180 - Math.PI / 2;
     ctx.beginPath(); ctx.moveTo(x, y); ctx.arc(x, y, r * 3.6, a - .45, a + .45); ctx.closePath(); ctx.fillStyle = 'rgba(88,86,214,.22)'; ctx.fill();
   }
   const color = k.type === 'moist' ? moistColor(k.value) : MARKS[k.type][1];
-  ctx.beginPath(); ctx.arc(x, y, r, 0, 7); ctx.fillStyle = color; ctx.fill(); ctx.lineWidth = sel ? 3.5 : 2.5; ctx.strokeStyle = sel ? col.sel : '#fff'; ctx.stroke();
+  ctx.beginPath(); ctx.arc(x, y, r, 0, 7); ctx.fillStyle = color; ctx.fill(); ctx.lineWidth = sel ? 3 : 1.8; ctx.strokeStyle = sel ? col.sel : '#fff'; ctx.stroke();
   ctx.fillStyle = '#fff'; ctx.font = `700 ${fs * (String(num).length > 1 ? .62 : .78)}px ${FONT}`; ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.fillText(num, x, y + .5);
   if (k.type === 'moist') {
     const t = String(k.value).replace('.', ',') + ' %'; ctx.font = `600 ${fs}px ${FONT}`; const w = ctx.measureText(t).width + fs;
@@ -1113,13 +1138,13 @@ function drawMark(ctx, k, v, col, num, sel, fs = 12, noLabel) {
 function damageList(s) {
   const out = [], photos = [];
   s.floors.forEach((f, fi) => {
-    for (const a of f.areas) { const r = roomAtPoint(f, a.x + a.w / 2, a.y + a.h / 2); out.push({ c: a.c, fi, f, kind: 'area', ref: a, key: a.id, color: a.color, room: r?.name || '', desc: (s.legend[a.color] || 'Markering') + ' på gulv', size: m2v(a.w * a.h) + ' m²', area: a.w * a.h, surf: 'gulv', note: a.note }); }
+    for (const a of f.areas) { const ac = areaCenter(a), r = roomAtPoint(f, ac.x, ac.y), A = areaM2(a); out.push({ c: a.c, fi, f, kind: 'area', ref: a, key: a.id, color: a.color, room: r?.name || '', desc: (s.legend[a.color] || 'Markering') + ' på gulv', size: m2v(A) + ' m²', area: A, surf: 'gulv', note: a.note }); }
     for (const r of f.rooms) for (const [wl, mk] of Object.entries(r.wallMarks || {})) { const [s0, s1] = segOf(mk, wallLen(r, wl[0])), L = s1 - s0, hh = mk.h || r.h || DEF_H; out.push({ c: mk.c, fi, f, kind: 'roomwall', ref: r, wl: wl[0], mk: wl, key: r.id + ':' + wl, color: mk.color, room: r.name, desc: (s.legend[mk.color] || 'Markering') + ' i væg ' + wl[0], size: `${m(L)} × ${m(hh)} m = ${m2v(L * hh)} m²`, area: L * hh, surf: 'væg', note: mk.note }); }
-    for (const w of f.walls) for (const [k, mk] of Object.entries(fwMarks(w))) { const [s0, s1] = segOf(mk, wlen(w)), L = s1 - s0, hh = mk.h || DEF_H, r = roomAtPoint(f, (w.x1 + w.x2) / 2, (w.y1 + w.y2) / 2); out.push({ c: mk.c, fi, f, kind: 'wall', ref: w, mk: k, key: w.id + ':' + k, color: mk.color, room: r?.name || '', desc: (s.legend[mk.color] || 'Markering') + ' på væg', size: `${m(L)} × ${m(hh)} m = ${m2v(L * hh)} m²`, area: L * hh, surf: 'væg', note: mk.note }); }
+    for (const w of f.walls) if (!w.grp || grpMaster(f, w) === w) for (const [k, mk] of Object.entries(fwMarks(w))) { const [s0, s1] = w.grp ? [0, grpLen(f, w)] : segOf(mk, wlen(w)), L = s1 - s0, hh = mk.h || DEF_H, r = roomAtPoint(f, (w.x1 + w.x2) / 2, (w.y1 + w.y2) / 2); out.push({ c: mk.c, fi, f, kind: 'wall', ref: w, mk: k, key: w.id + ':' + k, color: mk.color, room: r?.name || '', desc: (s.legend[mk.color] || 'Markering') + ' på væg', size: `${m(L)} × ${m(hh)} m = ${m2v(L * hh)} m²`, area: L * hh, surf: 'væg', note: mk.note }); }
     for (const k of f.marks) { const r = roomAtPoint(f, k.x, k.y); if (k.type === 'photo') photos.push({ c: k.c, fi, f, ref: k, key: k.id, room: r?.name || '' }); else out.push({ c: k.c, fi, f, kind: 'mark', ref: k, key: k.id, color: k.type === 'moist' ? moistColor(k.value) : MARKS[k.type][1], room: r?.name || '', desc: MARKS[k.type][0] + (k.type === 'moist' ? '' : ''), size: k.type === 'moist' ? String(k.value).replace('.', ',') + ' %' : '', note: k.note }); }
   });
-  // Farvede vægge får ikke nummer (de står kun med farve i listen, sidst)
-  const isW = e => e.kind === 'wall' || e.kind === 'roomwall';
+  // Farvede vægge og gulvflader får ikke nummer (de står kun med farve i listen, sidst)
+  const isW = e => e.kind === 'wall' || e.kind === 'roomwall' || e.kind === 'area';
   out.sort((a, b) => (isW(a) - isW(b)) || a.c - b.c); let n = 0; out.forEach(e => e.n = isW(e) ? '' : ++n);
   photos.sort((a, b) => a.c - b.c).forEach((e, i) => e.n = 'F' + (i + 1));
   const map = new Map(); for (const e of [...out, ...photos]) map.set(e.key, e.n);
@@ -1134,10 +1159,13 @@ function drawFloor(ctx, f, v, col, opt = {}) {
   for (const it of f.items) { const a = (it.rot || 0) % 180 === 90; LBL.push({ x: (it.x - (a ? it.d : it.w) / 2) * v.s + v.ox, y: (it.y - (a ? it.w : it.d) / 2) * v.s + v.oy, w: (a ? it.d : it.w) * v.s, h: (a ? it.w : it.d) * v.s }); }
   for (const r of f.rooms) { const ft = foot(r), nfs = Math.max(9, Math.min(opt.nameFs || 15, Math.min(ft.w, ft.h) * v.s / 5)), bw = Math.min(ft.w * v.s - 8, r.name.length * nfs * .62 + 8), bh = nfs * 2.6; LBL.push({ x: (ft.x + ft.w / 2) * v.s + v.ox - bw / 2, y: (ft.y + ft.h / 2) * v.s + v.oy - bh / 2, w: bw, h: bh }); }
   for (const r of f.rooms) drawRoom(ctx, r, v, col, { layer: 'top', fs: opt.fs, nameFs: opt.nameFs, selected: sel.ref === r && sel.kind === 'room', selWall: sel.ref === r && sel.kind === 'roomwall' ? sel.wl : null });
-  for (const w of f.walls) drawWall(ctx, w, v, col, { selected: sel.ref === w, fs: opt.fs });
+  for (const w of f.walls) { const ms = w.grp ? grpMaster(f, w) : null; drawWall(ctx, w, v, col, { selected: sel.ref === w || (!!w.grp && sel.kind === 'wall' && sel.ref?.grp === w.grp), fs: opt.fs, master: ms }); }
+  // samlet længde på buede vægge
+  { const done = new Set(), fsz = opt.fs || 12; ctx.font = `500 ${fsz}px ${FONT}`; ctx.fillStyle = col.dim; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+    for (const w of f.walls) if (w.grp && !done.has(w.grp)) { done.add(w.grp); const g = grpWalls(f, w.grp), mid = g[Math.floor(g.length / 2)], L = wlen(mid) || 1, nx = -(mid.y2 - mid.y1) / L, ny = (mid.x2 - mid.x1) / L, d0 = WALL + fsz * 1.2 / v.s, cx = (mid.x1 + mid.x2) / 2, cy = (mid.y1 + mid.y2) / 2;
+      placeLbl(ctx, [[1], [-1], [1.8], [-1.8]].map(([k]) => ({ x: (cx + nx * d0 * k) * v.s + v.ox, y: (cy + ny * d0 * k) * v.s + v.oy })), 0, m(grpLen(f, w)) + ' m', fsz); } }
   const fs = opt.fs || 12;
   // Numre på farvede flader og vægge
-  for (const a of f.areas) { const n = dl.map.get(a.id); badge(ctx, (a.x + a.w / 2) * v.s + v.ox, (a.y + a.h / 2) * v.s + v.oy, `${n} · ${m2v(a.w * a.h)} m²`, a.color, fs); }
   for (const k of f.marks) drawMark(ctx, k, v, col, dl.map.get(k.id), sel.ref === k, fs);
   LBL = null;
 }
@@ -1165,7 +1193,7 @@ function floorBounds(f) {
 function fitView(b, W, H, margin = 20) { const s = Math.min((W - margin * 2) / b.w, (H - margin * 2) / b.h); return { s, ox: (W - b.w * s) / 2 - b.x * s, oy: (H - b.h * s) / 2 - b.y * s }; }
 
 /* ================= Tegne-skærmen ================= */
-let view = null, sel = null, tool = 'select', placing = null, paintColor = PALETTE[0], undoStack = [];
+let view = null, sel = null, tool = 'select', placing = null, paintColor = PALETTE[0], paintMode = 'rect', wallMode = 'line', undoStack = [];
 const cv = $('#planCanvas');
 const TOOLS = [['select', 'Vælg', 'SELECT'], ['wall', 'Væg', 'WALL'], ['room', 'Rum', 'ROOM'], ['add', 'Indsæt', 'ADD'], ['paint', 'Farve', 'PAINT']];
 const HINTS = { select: 'Tryk for at vælge · træk for at flytte', wall: 'Træk for at tegne en væg', room: 'Træk for at tegne et rum', paint: 'Tryk eller træk på en væg eller gulvet' };
@@ -1178,8 +1206,8 @@ function renderPlanUI() {
   $('#tools').innerHTML = TOOLS.map(([k, n, i]) => `<button class="tool ${tool === k ? 'on' : ''}" data-tool="${k}">${ico(i)}${n}</button>`).join('');
   $$('[data-tool]').forEach(b => b.onclick = () => setTool(b.dataset.tool));
   $('#btnUndo').disabled = !undoStack.length;
-  $('#palette').classList.toggle('hidden', tool !== 'paint' || !!sel);
-  if (tool === 'paint') renderPalette();
+  $('#palette').classList.toggle('hidden', !(tool === 'paint' || tool === 'wall') || !!sel);
+  if (tool === 'paint' || tool === 'wall') renderPalette();
   setHint(placing ? placing.hint : HINTS[tool]);
   showInspector();
 }
@@ -1191,9 +1219,15 @@ function setTool(k) {
   tool = k; sel = null; renderPlanUI(); drawPlan();
 }
 function renderPalette() {
+  if (tool === 'wall') {
+    $('#palette').innerHTML = `<div class="pmode"><button data-wm="line" class="${wallMode === 'line' ? 'on' : ''}">Lige</button><button data-wm="free" class="${wallMode === 'free' ? 'on' : ''}">Fri hånd</button></div><span style="font-size:13px;color:var(--dim);flex:1;min-width:0">${wallMode === 'free' ? 'Tegn væggen med fingeren – fx runde vægge' : 'Træk for at tegne en lige væg'}</span>`;
+    $$('#palette [data-wm]').forEach(b => b.onclick = () => { wallMode = b.dataset.wm; renderPalette(); }); return;
+  }
   $('#palette').innerHTML = PALETTE.map(c => `<button class="sw ${c === paintColor ? 'on' : ''}" data-c="${c}" style="background:${c}" aria-label="Farve"></button>`).join('') +
+    `<div class="pmode"><button data-pm="rect" class="${paintMode === 'rect' ? 'on' : ''}">Firkant</button><button data-pm="free" class="${paintMode === 'free' ? 'on' : ''}">Fri hånd</button></div>` +
     `<span style="font-size:13px;color:var(--dim);flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(sag.legend[paintColor] || 'Ingen betydning')}</span>`;
   $$('#palette [data-c]').forEach(b => b.onclick = () => { paintColor = b.dataset.c; renderPalette(); });
+  $$('#palette [data-pm]').forEach(b => b.onclick = () => { paintMode = b.dataset.pm; renderPalette(); });
 }
 function sizePlan() { const r = cv.getBoundingClientRect(), d = devicePixelRatio || 1; cv.width = r.width * d; cv.height = r.height * d; }
 function fit() {
@@ -1223,6 +1257,8 @@ function drawPlanNow() {
 function drawDraft(ctx, col) {
   const S = (x, y) => ({ x: x * view.s + view.ox, y: y * view.s + view.oy });
   ctx.strokeStyle = col.sel; ctx.fillStyle = hexA('#007aff', .1); ctx.lineWidth = Math.max(2.5, WALL * view.s);
+  if (draft.type === 'fwall') { ctx.beginPath(); draft.pts.forEach(([x, y], i) => { const q = S(x, y); i ? ctx.lineTo(q.x, q.y) : ctx.moveTo(q.x, q.y); }); ctx.lineCap = 'round'; ctx.lineJoin = 'round'; ctx.stroke(); ctx.lineCap = 'butt'; return; }
+  if (draft.type === 'free') { ctx.beginPath(); draft.pts.forEach(([x, y], i) => { const q = S(x, y); i ? ctx.lineTo(q.x, q.y) : ctx.moveTo(q.x, q.y); }); ctx.closePath(); ctx.fillStyle = hexA(paintColor, .2); ctx.fill(); ctx.strokeStyle = paintColor; ctx.lineWidth = 2; ctx.stroke(); return; }
   if (draft.type === 'wseg') { const { g, t0, t1 } = draft, L = g.L || 1, P = t => S(g.a.x + (g.b.x - g.a.x) * t / L, g.a.y + (g.b.y - g.a.y) * t / L), a = P(Math.min(t0, t1)), b = P(Math.max(t0, t1)); ctx.beginPath(); ctx.moveTo(a.x, a.y); ctx.lineTo(b.x, b.y); ctx.strokeStyle = paintColor; ctx.lineWidth += 3; ctx.stroke(); label(ctx, (a.x + b.x) / 2, (a.y + b.y) / 2 - 24, m(Math.abs(t1 - t0)) + ' m'); return; }
   if (draft.type === 'wall') { const a = S(draft.x1, draft.y1), b = S(draft.x2, draft.y2); ctx.beginPath(); ctx.moveTo(a.x, a.y); ctx.lineTo(b.x, b.y); ctx.stroke(); label(ctx, (a.x + b.x) / 2, (a.y + b.y) / 2 - 22, m(Math.hypot(draft.x2 - draft.x1, draft.y2 - draft.y1)) + ' m'); }
   else { const a = S(draft.x, draft.y); const w = draft.w * view.s, h = draft.h * view.s; ctx.lineWidth = draft.type === 'area' ? 2 : ctx.lineWidth; if (draft.type === 'area') { ctx.strokeStyle = paintColor; ctx.fillStyle = hexA(paintColor, .2); }
@@ -1277,7 +1313,7 @@ function hitTest(px, py) {
     for (const [k, v] of Object.entries(d)) if (v < tol && inSpan(k) && (!bestW || di[k] < bestW.di)) bestW = { kind: 'roomwall', ref: r, wl: k, di: di[k] };
   }
   if (bestW) return { kind: 'roomwall', ref: bestW.ref, wl: bestW.wl };
-  for (let i = f.areas.length - 1; i >= 0; i--) { const a = f.areas[i]; if (w.x >= a.x && w.x <= a.x + a.w && w.y >= a.y && w.y <= a.y + a.h) return { kind: 'area', ref: a }; }
+  for (let i = f.areas.length - 1; i >= 0; i--) { const a = f.areas[i]; if (inArea(a, w.x, w.y)) return { kind: 'area', ref: a }; }
   const r = roomAtPoint(f, w.x, w.y); if (r) return { kind: 'room', ref: r };
   return null;
 }
@@ -1293,6 +1329,13 @@ function nearestWall(wx, wy, px = 30) {
 }
 // Hvilket markeret stykke ligger under fingeren?
 function tapKey(h, w) { const g = wallEnds(h.kind === 'wall' ? { wall: h.ref } : { room: h.ref, wl: h.wl }), t = segDist(w.x, w.y, g.a.x, g.a.y, g.b.x, g.b.y).t * g.L; return markAt(h.ref, h.kind, h.wl, t, g.L); }
+// Forenkler en frihåndsstreg til få punkter (Ramer–Douglas–Peucker), tolerance i cm
+function rdp(pts, tol) {
+  if (pts.length < 3) return pts.slice(); const [ax, ay] = pts[0], [bx, by] = pts.at(-1); let md = 0, mi = 0;
+  for (let i = 1; i < pts.length - 1; i++) { const d = segDist(pts[i][0], pts[i][1], ax, ay, bx, by).d; if (d > md) { md = d; mi = i; } }
+  if (md <= tol) return [pts[0], pts.at(-1)];
+  return [...rdp(pts.slice(0, mi + 1), tol).slice(0, -1), ...rdp(pts.slice(mi), tol)];
+}
 function wallEnds(nw) {
   if (nw.wall) { const w = nw.wall; return { a: { x: w.x1, y: w.y1 }, b: { x: w.x2, y: w.y2 }, L: wlen(w) }; }
   const g = wallGeom(nw.room, nw.wl); return { a: rp(nw.room, g.s[0], g.s[1]), b: rp(nw.room, g.s[0] + g.u[0] * g.L, g.s[1] + g.u[1] * g.L), L: g.L };
@@ -1314,12 +1357,14 @@ cv.addEventListener('pointerdown', e => {
   gest = { p0: p, w0: w, moved: false, v0: { ...view }, pan: e.button === 1 || e.button === 2 || spaceDown };
   if (!placing && !gest.pan) {
     let h = hitTest(p.x, p.y);
-    if (sel?.kind === 'wall') { for (const end of [1, 2]) { const ex = sel.ref['x' + end], ey = sel.ref['y' + end]; if (Math.hypot(ex - w.x, ey - w.y) < 22 / view.s) h = { kind: 'wallend', ref: sel.ref, end }; } }
+    if (sel?.kind === 'wall' && !sel.ref.grp) { for (const end of [1, 2]) { const ex = sel.ref['x' + end], ey = sel.ref['y' + end]; if (Math.hypot(ex - w.x, ey - w.y) < 22 / view.s) h = { kind: 'wallend', ref: sel.ref, end }; } }
     // I de andre værktøjer kan markeringer, inventar og det valgte stadig trækkes rundt
     if (tool !== 'select' && h && !(h.kind === 'mark' || h.kind === 'item' || h.kind === 'wallend' || (sel && h.ref === sel.ref && h.kind === sel.kind && tool !== 'paint'))) h = null;
     gest.hit = h;
     if (!h && tool === 'paint') gest.nw = nearestWall(w.x, w.y, 18);
     if (h) gest.start = JSON.parse(JSON.stringify(h.kind === 'roomwall' ? { x: h.ref.x, y: h.ref.y } : h.ref));
+    if (h && h.kind === 'wall' && h.ref.grp) gest.grp = grpWalls(curFloor(), h.ref.grp).map(x => ({ w: x, s: { x1: x.x1, y1: x.y1, x2: x.x2, y2: x.y2 } }));
+    if (gest.nw?.wall?.grp) gest.nw = null;
   }
 });
 cv.addEventListener('pointermove', e => {
@@ -1337,8 +1382,16 @@ cv.addEventListener('pointermove', e => {
   const w = toW(p), dwx = w.x - gest.w0.x, dwy = w.y - gest.w0.y;
   if (placing) return;
   if (gest.pan) { view = { ...gest.v0, ox: gest.v0.ox + dx, oy: gest.v0.oy + dy }; drawPlan(); return; }
+  if (!gest.hit && tool === 'wall' && wallMode === 'free') {
+    if (!draft || draft.type !== 'fwall') { const a = snapPt(gest.w0.x, gest.w0.y); draft = { type: 'fwall', pts: [[a.x, a.y]] }; }
+    const l = draft.pts.at(-1); if (Math.hypot(w.x - l[0], w.y - l[1]) > 3 / view.s) draft.pts.push([w.x, w.y]); drawPlan(); return;
+  }
   if (!gest.hit && tool === 'wall') { const a = snapPt(gest.w0.x, gest.w0.y), b = snapAngle(a.x, a.y, snapPt(w.x, w.y)); draft = { type: 'wall', x1: a.x, y1: a.y, x2: b.x, y2: b.y }; drawPlan(); return; }
   if (!gest.hit && gest.nw) { const g = wallEnds(gest.nw), q = segDist(w.x, w.y, g.a.x, g.a.y, g.b.x, g.b.y), r5 = v => Math.round(v / 5) * 5; draft = { type: 'wseg', nw: gest.nw, g, t0: r5(gest.nw.t), t1: r5(q.t * g.L) }; drawPlan(); return; }
+  if (!gest.hit && tool === 'paint' && paintMode === 'free') {
+    if (!draft || draft.type !== 'free') draft = { type: 'free', pts: [[gest.w0.x, gest.w0.y]] };
+    const l = draft.pts.at(-1); if (Math.hypot(w.x - l[0], w.y - l[1]) > 4 / view.s) draft.pts.push([w.x, w.y]); drawPlan(); return;
+  }
   if (!gest.hit && (tool === 'room' || tool === 'paint')) {
     const a = { x: Math.round(Math.min(gest.w0.x, w.x) / 5) * 5, y: Math.round(Math.min(gest.w0.y, w.y) / 5) * 5 };
     draft = { type: tool === 'room' ? 'room' : 'area', x: a.x, y: a.y, w: Math.round(Math.abs(dwx) / 5) * 5, h: Math.round(Math.abs(dwy) / 5) * 5 }; drawPlan(); return;
@@ -1351,7 +1404,7 @@ cv.addEventListener('pointermove', e => {
     case 'mark': case 'item': h.ref.x = r5(st.x + dwx); h.ref.y = r5(st.y + dwy); break;
     case 'area': h.ref.x = r5(st.x + dwx); h.ref.y = r5(st.y + dwy); break;
     case 'room': case 'roomwall': moveRoom(h.ref, st.x + dwx, st.y + dwy); break;
-    case 'wall': { const wl = h.ref; for (const k of ['x1', 'x2']) wl[k] = r5(st[k] + dwx); for (const k of ['y1', 'y2']) wl[k] = r5(st[k] + dwy); break; }
+    case 'wall': if (gest.grp) { const ddx = r5(dwx), ddy = r5(dwy); for (const { w: x, s } of gest.grp) { x.x1 = s.x1 + ddx; x.x2 = s.x2 + ddx; x.y1 = s.y1 + ddy; x.y2 = s.y2 + ddy; } break; } { const wl = h.ref; for (const k of ['x1', 'x2']) wl[k] = r5(st[k] + dwx); for (const k of ['y1', 'y2']) wl[k] = r5(st[k] + dwy); break; }
     case 'wallend': { const wl = h.ref, o = h.end === 1 ? 2 : 1; const q = snapAngle(wl['x' + o], wl['y' + o], snapPt(st['x' + h.end] + dwx, st['y' + h.end] + dwy, wl)); wl['x' + h.end] = q.x; wl['y' + h.end] = q.y; break; }
   }
   drawPlan();
@@ -1378,6 +1431,18 @@ function endPtr(e) {
       delete mk.from; delete mk.len; if (!whole) { mk.from = a; mk.len = b - a; }
       o[key] = mk; sel = nw.wall ? { kind: 'wall', ref, mk: key } : { kind: 'roomwall', ref, wl: nw.wl, mk: key };
     }
+    if (d.type === 'fwall' && d.pts.length >= 2) {
+      const last = d.pts.at(-1), e = snapPt(last[0], last[1]); d.pts[d.pts.length - 1] = [e.x, e.y];
+      const pts = rdp(d.pts, 4), g = pts.length > 2 ? uid() : null; let tot = 0; for (let i = 1; i < pts.length; i++) tot += Math.hypot(pts[i][0] - pts[i - 1][0], pts[i][1] - pts[i - 1][1]);
+      if (tot >= 20) { snapUndo(); let first = null; for (let i = 1; i < pts.length; i++) { const wl = { id: uid(), x1: Math.round(pts[i - 1][0]), y1: Math.round(pts[i - 1][1]), x2: Math.round(pts[i][0]), y2: Math.round(pts[i][1]), openings: [], marks: {}, c: Date.now() }; if (g) wl.grp = g; f.walls.push(wl); first = first || wl; } sel = { kind: 'wall', ref: first }; tool = 'select'; }
+    }
+    if (d.type === 'free' && d.pts.length >= 3) {
+      // forenkl stregen (min. 5 cm mellem punkter) og gem punkterne relativt til hjørnet
+      const pts = [d.pts[0]]; for (const q of d.pts) { const l = pts.at(-1); if (Math.hypot(q[0] - l[0], q[1] - l[1]) >= 5) pts.push(q); }
+      const xs = pts.map(q => q[0]), ys = pts.map(q => q[1]), x0 = Math.min(...xs), y0 = Math.min(...ys);
+      const a = { id: uid(), x: Math.round(x0), y: Math.round(y0), w: Math.round(Math.max(...xs) - x0), h: Math.round(Math.max(...ys) - y0), pts: pts.map(([px, py]) => [Math.round(px - x0), Math.round(py - y0)]), color: paintColor, note: '', c: Date.now() };
+      if (pts.length >= 3 && areaM2(a) >= 100) { snapUndo(); f.areas.push(a); sel = { kind: 'area', ref: a }; }
+    }
     if (d.type === 'area' && d.w >= 10 && d.h >= 10) { snapUndo(); const a = { id: uid(), x: d.x, y: d.y, w: d.w, h: d.h, color: paintColor, note: '', c: Date.now() }; f.areas.push(a); sel = { kind: 'area', ref: a }; }
     gest = null; changed(); renderPlanUI(); return;
   }
@@ -1387,13 +1452,14 @@ function endPtr(e) {
       snapUndo();
       if (h.kind === 'area') h.ref.color = paintColor;
       else {
-        const o = mkObj(h.ref, h.kind), k = tapKey(h, w);
+        if (h.kind === 'wall' && h.ref.grp) h.ref = grpMaster(curFloor(), h.ref);
+        const o = mkObj(h.ref, h.kind), k = h.ref.grp ? (Object.keys(fwMarks(h.ref))[0] || null) : tapKey(h, w);
         if (k) { if (o[k].color === paintColor) { delete o[k]; h.mk = null; } else { o[k].color = paintColor; h.mk = k; } }
         else if (!marksOn(h.ref, h.kind, h.wl).length) { h.mk = newKey(h.ref, h.kind, h.wl); o[h.mk] = { h: null, note: '', c: Date.now(), color: paintColor }; }
         else toast('Træk langs væggen for at markere endnu et stykke');
       }
       sel = h; changed(); renderPlanUI();
-    } else { if (h && (h.kind === 'wall' || h.kind === 'roomwall')) h.mk = tapKey(h, w); sel = h; renderPlanUI(); drawPlan(); }
+    } else { if (h && h.kind === 'wall' && h.ref.grp) h.ref = grpMaster(curFloor(), h.ref); if (h && (h.kind === 'wall' || h.kind === 'roomwall')) h.mk = h.ref.grp ? null : tapKey(h, w); sel = h; renderPlanUI(); drawPlan(); }
   } else if (gest.hit) { if (gest.hit.kind === 'room' || gest.hit.kind === 'roomwall') settleRoom(gest.hit.ref); changed(); showInspector(); drawPlan(); }
   gest = null;
 }
@@ -1417,7 +1483,16 @@ document.addEventListener('keydown', e => {
   else if ((e.key === 'Delete' || e.key === 'Backspace') && sel) { e.preventDefault(); deleteSel(); }
   else if (e.key === 'Escape') { placing = null; sel = null; renderPlanUI(); drawPlan(); }
   else if (e.key.toLowerCase() === 'r' && sel) rotateSel();
+  else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'd' && sel?.kind === 'room') { e.preventDefault(); copyRoom(sel.ref); }
 });
+// Kopiér et rum (mål, højde, døre og vinduer) og læg kopien lige ved siden af
+function copyRoom(r) {
+  snapUndo(); const f = curFloor(), ft = foot(r), c = JSON.parse(JSON.stringify(r));
+  Object.assign(c, { id: uid(), name: r.name + ' (kopi)', photos: [], wallMarks: {}, note: '', c: Date.now(), x: ft.x + ft.w + WALL, y: ft.y });
+  c.openings = (c.openings || []).map(o => ({ ...o, id: uid() }));
+  f.rooms.push(c); settleRoom(c); sel = { kind: 'room', ref: c }; tool = 'select'; changed(); renderPlanUI(); drawPlan();
+  toast('Rummet er kopieret – træk det på plads');
+}
 function moveRoom(r, x, y) {
   const f = foot(r), th = 24 / view.s; let bx = Math.round(x / 5) * 5, by = Math.round(y / 5) * 5, dxB = th, dyB = th;
   for (const o of curFloor().rooms) {
@@ -1514,7 +1589,7 @@ function deleteSel() {
   switch (sel.kind) {
     case 'room': f.rooms = f.rooms.filter(x => x !== r); break;
     case 'roomwall': if (sel.mk) delete r.wallMarks[sel.mk]; else for (const [k] of marksOn(r, 'roomwall', sel.wl)) delete r.wallMarks[k]; break;
-    case 'wall': f.walls = f.walls.filter(x => x !== r); break;
+    case 'wall': f.walls = f.walls.filter(x => x !== r && !(r.grp && x.grp === r.grp)); break;
     case 'item': f.items = f.items.filter(x => x !== r); break;
     case 'mark': f.marks = f.marks.filter(x => x !== r); break;
     case 'area': f.areas = f.areas.filter(x => x !== r); break;
@@ -1564,8 +1639,8 @@ function showInspector() {
   switch (sel.kind) {
     case 'room':
       h = head(esc(r.name), `${m(r.w)} × ${m(r.l)} m · ${m2v(r.w * r.l)} m² · højde ${m(r.h || DEF_H)} m`) +
-        `<div class="fr"><button class="ib solid" id="iEdit">${ico('EDIT')}Ret mål og døre</button><button class="ib" id="iRot">${ico('ROT')}Drej</button>${delBtn}</div>`;
-      after = () => { $('#iEdit').onclick = () => { room = r; renderRoom(); push('scrRoom'); }; $('#iRot').onclick = rotateSel; };
+        `<div class="fr"><label>Navn</label><input id="iName" value="${esc(r.name)}" placeholder="Fx Køkken" enterkeyhint="done"></div><div class="fr"><button class="ib solid" id="iEdit">${ico('EDIT')}Ret mål og døre</button><button class="ib" id="iRot">${ico('ROT')}Drej</button><button class="ib" id="iCopy">${ico('COPY')}Kopiér</button>${delBtn}</div>`;
+      after = () => { $('#iEdit').onclick = () => { room = r; renderRoom(); push('scrRoom'); }; $('#iRot').onclick = rotateSel; $('#iCopy').onclick = () => copyRoom(r); const nm = $('#iName'); nm.onchange = () => { const v = nm.value.trim(); if (v && v !== r.name) { snapUndo(); r.name = v; changed(); $('#insp .it').textContent = v; drawPlan(); } }; nm.onkeydown = e => { if (e.key === 'Enter') nm.blur(); }; };
       break;
     case 'roomwall': {
       const L = wallLen(r, sel.wl), all = marksOn(r, 'roomwall', sel.wl), key = sel.mk && r.wallMarks[sel.mk] ? sel.mk : all[0]?.[0], mk = key ? r.wallMarks[key] : null; sel.mk = key;
@@ -1579,7 +1654,16 @@ function showInspector() {
       };
       break;
     }
-    case 'wall': {
+    case 'wall': if (r.grp) {
+      const g = grpMaster(curFloor(), r), o = fwMarks(g), key = Object.keys(o)[0], mk = key ? o[key] : null, L = grpLen(curFloor(), g); sel.ref = g;
+      h = head('Buet væg', `Længde i alt ${m(L)} m`, delBtn) +
+        (mk ? colorBlock(mk, null, true, true, DEF_H, L) : `<div class="fr">${PALETTE.map(c => `<button class="sw" data-new="${c}" style="background:${c}" aria-label="Farve"></button>`).join('')}</div>`);
+      after = () => {
+        $$('#insp [data-new]').forEach(b => b.onclick = () => { snapUndo(); o['1'] = { color: b.dataset.new, h: null, note: '', c: Date.now() }; changed(); showInspector(); });
+        if (mk) bindColor(mk, () => { delete o[key]; }, DEF_H, L);
+      };
+      break;
+    } else {
       const L = wlen(r), o = fwMarks(r), all = Object.keys(o), key = sel.mk && o[sel.mk] ? sel.mk : all[0], mk = key ? o[key] : null; sel.mk = key;
       h = head('Væg', mk && all.length > 1 ? `Markeret stykke (${all.indexOf(key) + 1} af ${all.length})` : mk ? 'Markeret væg · træk i prikkerne for at flytte enderne' : 'Træk i prikkerne for at flytte enderne', delBtn) +
         `<div class="fr"><label>Længde</label><input id="iLen" inputmode="decimal" value="${m(L)}"><span class="is">m</span></div>` + (mk ? `<div class="fr"><label>Stykke</label><input id="iFrom" inputmode="decimal" value="${m(segOf(mk, L)[0])}"><span class="is">til</span><input id="iTo" inputmode="decimal" value="${m(segOf(mk, L)[1])}"><span class="is">m</span></div><div class="fr"><button class="ib" id="iWhole">Hele væggen</button><span class="is">Målt fra væggens start. Træk langs væggen med Farve for at markere et stykke.</span></div>` : '') +
@@ -1592,10 +1676,10 @@ function showInspector() {
       break;
     }
     case 'area':
-      h = head(`Gulv · nr. ${dl.map.get(r.id)}`, `${m(r.w)} × ${m(r.h)} m = <b>${m2v(r.w * r.h)} m²</b>`, delBtn) +
-        `<div class="fr"><label>Bredde</label><input id="iW" inputmode="decimal" value="${m(r.w)}"><label style="min-width:auto">Længde</label><input id="iH" inputmode="decimal" value="${m(r.h)}"></div>` + colorBlock(r, false, false);
+      h = head('Gulvmarkering', r.pts ? `Fri hånd = <b>${m2v(areaM2(r))} m²</b>` : `${m(r.w)} × ${m(r.h)} m = <b>${m2v(r.w * r.h)} m²</b>`, delBtn) +
+        (r.pts ? '' : `<div class="fr"><label>Bredde</label><input id="iW" inputmode="decimal" value="${m(r.w)}"><label style="min-width:auto">Længde</label><input id="iH" inputmode="decimal" value="${m(r.h)}"></div>`) + colorBlock(r, false, false);
       after = () => {
-        for (const [id, k] of [['#iW', 'w'], ['#iH', 'h']]) $(id).onchange = () => { const v = parseM($(id).value); if (v >= 10) { snapUndo(); r[k] = v; changed(); } showInspector(); };
+        if (!r.pts) for (const [id, k] of [['#iW', 'w'], ['#iH', 'h']]) $(id).onchange = () => { const v = parseM($(id).value); if (v >= 10) { snapUndo(); r[k] = v; changed(); } showInspector(); };
         bindColor(r);
       };
       break;
