@@ -1,8 +1,9 @@
 <!doctype html>
 <!--
   Plantegning – webapp til besigtigelser
-  Version 2.0.4 (16.12.2026)
+  Version 2.0.5 (16.12.2026)
   Ændringslog:
+  2.0.5  Vægge tegnet i fri hånd er altid sorte (også mens de tegnes).
   2.0.4  Gulvmarkeringer viser kun farven, ingen nummer eller m² (det står i skadeslisten).
          Mindre cirkler for fugt, skader og fotos.
          Kopiér rum: vælg et rum og tryk Kopiér (Ctrl+D på PC).
@@ -318,7 +319,7 @@ svg{display:block}
 <div class="toast" id="toast"></div>
 <script>
 'use strict';
-const VERSION = '2.0.4';
+const VERSION = '2.0.5';
 const WALL = 10;          // vægtykkelse (cm)
 const DEF_H = 250;        // standard rumhøjde (cm)
 const ICONS = {
@@ -1078,7 +1079,9 @@ function drawWall(ctx, w, v, col, opt = {}) {
   const a = S(w.x1, w.y1), b = S(w.x2, w.y2), lw = Math.max(2.5, WALL * v.s);
   ctx.beginPath(); ctx.moveTo(a.x, a.y); ctx.lineTo(b.x, b.y); ctx.lineCap = 'square'; ctx.lineWidth = lw; const wm = opt.master ? [] : Object.values(fwMarks(w)), whole = opt.master ? Object.values(fwMarks(opt.master))[0] : wm.find(k => !isPart(k, wlen(w)));
   if (w.grp) { ctx.lineCap = 'round'; ctx.lineJoin = 'round'; }
-  ctx.strokeStyle = opt.selected ? col.sel : (whole ? whole.color : col.wall); ctx.stroke(); ctx.lineCap = 'butt';
+  ctx.strokeStyle = opt.selected && !w.grp ? col.sel : (whole ? whole.color : col.wall); ctx.stroke();
+  if (w.grp && opt.selected) { ctx.lineWidth = 2; ctx.strokeStyle = col.sel; ctx.stroke(); }   // buet væg forbliver sort; valgt = tynd blå streg
+  ctx.lineCap = 'butt';
   const L = wlen(w) || 1, ux = (w.x2 - w.x1) / L, uy = (w.y2 - w.y1) / L, nx = -uy, ny = ux;
   for (const mk of wm) if (isPart(mk, L)) { const [s0, s1] = segOf(mk, L), p = S(w.x1 + ux * s0, w.y1 + uy * s0), q = S(w.x1 + ux * s1, w.y1 + uy * s1); ctx.beginPath(); ctx.moveTo(p.x, p.y); ctx.lineTo(q.x, q.y); ctx.lineWidth = lw + 1; ctx.strokeStyle = mk.color; ctx.stroke(); }
   for (const o of w.openings || []) drawOpening(ctx, (d, k) => S(w.x1 + ux * d + nx * (k - WALL / 2), w.y1 + uy * d + ny * (k - WALL / 2)), o, WALL, lw, col, v.s);
@@ -1257,7 +1260,7 @@ function drawPlanNow() {
 function drawDraft(ctx, col) {
   const S = (x, y) => ({ x: x * view.s + view.ox, y: y * view.s + view.oy });
   ctx.strokeStyle = col.sel; ctx.fillStyle = hexA('#007aff', .1); ctx.lineWidth = Math.max(2.5, WALL * view.s);
-  if (draft.type === 'fwall') { ctx.beginPath(); draft.pts.forEach(([x, y], i) => { const q = S(x, y); i ? ctx.lineTo(q.x, q.y) : ctx.moveTo(q.x, q.y); }); ctx.lineCap = 'round'; ctx.lineJoin = 'round'; ctx.stroke(); ctx.lineCap = 'butt'; return; }
+  if (draft.type === 'fwall') { ctx.strokeStyle = col.wall; ctx.beginPath(); draft.pts.forEach(([x, y], i) => { const q = S(x, y); i ? ctx.lineTo(q.x, q.y) : ctx.moveTo(q.x, q.y); }); ctx.lineCap = 'round'; ctx.lineJoin = 'round'; ctx.stroke(); ctx.lineCap = 'butt'; return; }
   if (draft.type === 'free') { ctx.beginPath(); draft.pts.forEach(([x, y], i) => { const q = S(x, y); i ? ctx.lineTo(q.x, q.y) : ctx.moveTo(q.x, q.y); }); ctx.closePath(); ctx.fillStyle = hexA(paintColor, .2); ctx.fill(); ctx.strokeStyle = paintColor; ctx.lineWidth = 2; ctx.stroke(); return; }
   if (draft.type === 'wseg') { const { g, t0, t1 } = draft, L = g.L || 1, P = t => S(g.a.x + (g.b.x - g.a.x) * t / L, g.a.y + (g.b.y - g.a.y) * t / L), a = P(Math.min(t0, t1)), b = P(Math.max(t0, t1)); ctx.beginPath(); ctx.moveTo(a.x, a.y); ctx.lineTo(b.x, b.y); ctx.strokeStyle = paintColor; ctx.lineWidth += 3; ctx.stroke(); label(ctx, (a.x + b.x) / 2, (a.y + b.y) / 2 - 24, m(Math.abs(t1 - t0)) + ' m'); return; }
   if (draft.type === 'wall') { const a = S(draft.x1, draft.y1), b = S(draft.x2, draft.y2); ctx.beginPath(); ctx.moveTo(a.x, a.y); ctx.lineTo(b.x, b.y); ctx.stroke(); label(ctx, (a.x + b.x) / 2, (a.y + b.y) / 2 - 22, m(Math.hypot(draft.x2 - draft.x1, draft.y2 - draft.y1)) + ' m'); }
@@ -1434,7 +1437,7 @@ function endPtr(e) {
     if (d.type === 'fwall' && d.pts.length >= 2) {
       const last = d.pts.at(-1), e = snapPt(last[0], last[1]); d.pts[d.pts.length - 1] = [e.x, e.y];
       const pts = rdp(d.pts, 4), g = pts.length > 2 ? uid() : null; let tot = 0; for (let i = 1; i < pts.length; i++) tot += Math.hypot(pts[i][0] - pts[i - 1][0], pts[i][1] - pts[i - 1][1]);
-      if (tot >= 20) { snapUndo(); let first = null; for (let i = 1; i < pts.length; i++) { const wl = { id: uid(), x1: Math.round(pts[i - 1][0]), y1: Math.round(pts[i - 1][1]), x2: Math.round(pts[i][0]), y2: Math.round(pts[i][1]), openings: [], marks: {}, c: Date.now() }; if (g) wl.grp = g; f.walls.push(wl); first = first || wl; } sel = { kind: 'wall', ref: first }; tool = 'select'; }
+      if (tot >= 20) { snapUndo(); let first = null; for (let i = 1; i < pts.length; i++) { const wl = { id: uid(), x1: Math.round(pts[i - 1][0]), y1: Math.round(pts[i - 1][1]), x2: Math.round(pts[i][0]), y2: Math.round(pts[i][1]), openings: [], marks: {}, c: Date.now() }; if (g) wl.grp = g; f.walls.push(wl); first = first || wl; } sel = null; tool = 'select'; }
     }
     if (d.type === 'free' && d.pts.length >= 3) {
       // forenkl stregen (min. 5 cm mellem punkter) og gem punkterne relativt til hjørnet
