@@ -1,8 +1,10 @@
 <!doctype html>
 <!--
   Plantegning – webapp til besigtigelser
-  Version 2.2.0 (16.12.2026)
+  Version 2.2.1 (16.12.2026)
   Ændringslog:
+  2.2.1  "Opmål rum med tale" er fjernet igen (Indtal rum bliver).
+         Koden går altid videre uden OK – også første gang og når du vælger en ny kode.
   2.2.0  Vægmateriale: vælg eller skriv selv (gips, beton …) – vises på tegningen og i skadeslisten.
          Målebånd (Indsæt → Mål): træk mellem to punkter og se afstanden.
          Backup-påmindelse efter 14 dage, og appen beder telefonen om at beholde data.
@@ -332,7 +334,7 @@ svg{display:block}
 <div class="toast" id="toast"></div>
 <script>
 'use strict';
-const VERSION = '2.2.0';
+const VERSION = '2.2.1';
 /* Fejllog: gemmes KUN lokalt (localStorage), sendes aldrig. Kun fejltekst + linje, ingen sagsdata. */
 const ERRK = 'plantegning.errlog';
 function errLog() { try { return JSON.parse(localStorage.getItem(ERRK) || '[]'); } catch { return []; } }
@@ -497,14 +499,19 @@ function renderKeys() {
   $$('#keys button').forEach(b => b.onclick = () => key(b.dataset.k));
 }
 function renderDots() { const n = Math.max(6, pin.length); $('#lockDots').innerHTML = Array.from({ length: n }, (_, i) => `<i class="${i < pin.length ? 'f' : ''}"></i>`).join(''); }
+let pinT = 0;
 function key(k) {
+  clearTimeout(pinT);
   if (k === 'del') pin = pin.slice(0, -1);
   else if (k === 'ok') { if (busyPin || !pin) return; return submitPin(); }
   else if (pin.length < 16) pin += k;
   $('#lockMsg').textContent = ''; renderDots();
   if (k === 'del' || k === 'ok' || busyPin) return;
   const want = lockMode === 'unlock' ? +(localStorage.getItem('plantegning.pinlen') || 0) : pinFirst ? pinFirst.length : 0;
-  if (want && pin.length === want) { busyPin = true; setTimeout(() => submitPin().finally(() => busyPin = false), 120); }
+  const go = () => { busyPin = true; setTimeout(() => submitPin().finally(() => busyPin = false), 120); };
+  if (want && pin.length === want) go();
+  // Kendes længden ikke endnu (første gang / ny kode): gå videre af sig selv, når der er tastet mindst 6 cifre og holdt en kort pause
+  else if (!want && pin.length >= 6) pinT = setTimeout(() => { if (!busyPin && pin.length >= 6 && stack.at(-1) === 'scrLock') go(); }, 1300);
 }
 let busyPin = false;
 document.addEventListener('keydown', e => {
@@ -711,7 +718,6 @@ function renderSag() {
       ${f.rooms.map(r => `<button class="row tall tap" data-room="${r.id}" data-fi="${i}">
         ${r.photos?.[0] ? `<img class="thumb" data-photo="${r.photos[0]}" alt="">` : `<span class="thumb" style="display:grid;place-items:center;color:var(--dim)">${ico('ROOM')}</span>`}
         <span class="grow"><span class="t" style="display:block">${esc(r.name)}</span><span class="s" style="display:block">${m(r.w)} × ${m(r.l)} m · ${m2v(r.w * r.l)} m² · højde ${m(r.h || DEF_H)} m</span></span>${ico('CHEV')}</button>`).join('')}
-      <button class="row tap link" data-measure="${i}">${ico('MIC')}Opmål rum med tale (guidet)</button>
       <button class="row tap link" data-speak="${i}">${ico('MIC')}Indtal rum</button>
       <button class="row tap link" data-addroom="${i}">${ico('ROOM')}Tilføj rum med mål</button>
     </div>`).join('')}
@@ -728,7 +734,6 @@ function renderSag() {
   c.querySelectorAll('[data-floor]').forEach(b => b.onclick = () => editFloor(+b.dataset.floor));
   c.querySelectorAll('[data-room]').forEach(b => b.onclick = () => { floorIdx = +b.dataset.fi; room = curFloor().rooms.find(r => r.id === b.dataset.room); renderRoom(); push('scrRoom'); });
   c.querySelectorAll('[data-speak]').forEach(b => b.onclick = () => { floorIdx = +b.dataset.speak; speakRoom(); });
-  c.querySelectorAll('[data-measure]').forEach(b => b.onclick = () => { floorIdx = +b.dataset.measure; openMeasure(false); });
   c.querySelectorAll('[data-addroom]').forEach(b => b.onclick = () => { floorIdx = +b.dataset.addroom; room = addRoomAt(nextSpot()); renderRoom(); push('scrRoom'); setTimeout(() => { const i = $('#rName'); i?.focus(); i?.select(); }, 420); });
   $('#addFloor').onclick = () => editFloor(-1);
   $('#openPlan').onclick = () => openPlan();
@@ -1282,7 +1287,7 @@ function renderPlanUI() {
   $('#tools').innerHTML = TOOLS.map(([k, n, i]) => `<button class="tool ${tool === k ? 'on' : ''}" data-tool="${k}">${ico(i)}${n}</button>`).join('');
   $$('[data-tool]').forEach(b => b.onclick = () => setTool(b.dataset.tool));
   $('#btnUndo').disabled = !undoStack.length;
-  $('#palette').classList.toggle('hidden', !(tool === 'paint' || tool === 'wall' || tool === 'room') || !!sel);
+  $('#palette').classList.toggle('hidden', !(tool === 'paint' || tool === 'wall') || !!sel);
   if (tool === 'paint' || tool === 'wall' || tool === 'room') renderPalette();
   setHint(placing ? placing.hint : HINTS[tool]);
   showInspector();
@@ -1295,10 +1300,6 @@ function setTool(k) {
   tool = k; sel = null; renderPlanUI(); drawPlan();
 }
 function renderPalette() {
-  if (tool === 'room') {
-    $('#palette').innerHTML = `<button class="ib solid" id="pMeasure">${ico('MIC')}Opmål rum med tale</button><span style="font-size:13px;color:var(--dim);flex:1;min-width:0">eller træk for at tegne</span>`;
-    $('#pMeasure').onclick = () => openMeasure(true); return;
-  }
   if (tool === 'wall') {
     $('#palette').innerHTML = `<div class="pmode"><button data-wm="line" class="${wallMode === 'line' ? 'on' : ''}">Lige</button><button data-wm="free" class="${wallMode === 'free' ? 'on' : ''}">Fri hånd</button></div><span style="font-size:13px;color:var(--dim);flex:1;min-width:0">${wallMode === 'free' ? 'Tegn væggen med fingeren – fx runde vægge' : 'Træk for at tegne en lige væg'}</span>`;
     $$('#palette [data-wm]').forEach(b => b.onclick = () => { wallMode = b.dataset.wm; renderPalette(); }); return;
@@ -2090,149 +2091,6 @@ if ('serviceWorker' in navigator) {
   navigator.serviceWorker.register('sw.js').then(reg => { document.addEventListener('visibilitychange', () => { if (!document.hidden) reg.update().catch(() => {}); }); }).catch(() => {});
   navigator.serviceWorker.addEventListener('controllerchange', () => { if (!hadCtrl) return; newVersion = true; if (stack.at(-1) === 'scrLock') location.reload(); else toast('Ny version hentet – bruges næste gang appen låses'); });
 }
-
-/* ================= Opmål rum (guidet, med tale) =================
-   Appen spørger trin for trin og tegner rummet imens. Alt foregår på enheden:
-   tale bliver til tekst via tastaturets mikrofon eller browserens egen talegenkendelse. */
-const ITEM_WORDS = [
-  ['opvaskemaskine', 'opv'], ['opvasker', 'opv'], ['opvask', 'opv'], ['køleskab', 'koel'], ['fryseskab', 'koel'], ['fryser', 'koel'], ['køl', 'koel'],
-  ['kogeplade', 'kogeplade'], ['komfur', 'kogeplade'], ['induktion', 'kogeplade'], ['ovn', 'ovn'], ['køkkenvask', 'vask'], ['vask', 'vask'],
-  ['overskab', 'overskab'], ['emhætte', 'emh'], ['underskab', 'underskab'], ['skuffer', 'underskab'], ['skab', 'underskab'], ['køkkenø', 'oe'],
-  ['vaskemaskine', 'vm'], ['tørretumbler', 'tt'], ['toilet', 'toilet'], ['håndvask', 'haandvask'], ['bruseniche', 'bruser'], ['bruser', 'bruser'],
-  ['badekar', 'badekar'], ['radiator', 'radiator'], ['vandvarmer', 'vandvarmer'], ['el-tavle', 'eltavle'], ['eltavle', 'eltavle']
-];
-const UPPER = new Set(['overskab', 'emh']);       // hænger på væggen og flytter ikke "gulv-rækken"
-function parseRun(text) {
-  const out = []; let t = ' ' + text.toLowerCase().replace(/[.!?]/g, ' ') + ' ';
-  if (/\b(intet|ingenting|ikke noget|tom|nej)\b/.test(t) && !ITEM_WORDS.some(([w]) => t.includes(w))) return out;
-  const start = t.match(/\b(?:starter|start|begynder)\s*(?:med\s*)?(\d+(?:[.,]\d+)?\s*(?:cm|m|meter|centimeter)?)/);
-  if (start) { const n = numsIn(start[1])[0]; if (n) out.push({ gap: n.cm }); t = t.replace(start[0], ' '); }
-  for (const part of t.split(/,|\bså\b|\bog\b|\bderefter\b|\bnæste\b|\bherefter\b|\bplus\b/)) {
-    const p = part.trim(); if (!p) continue;
-    const n = numsIn(p)[0];
-    if (/\b(mellemrum|luft|plads|hul|åbent)\b/.test(p)) { if (n) out.push({ gap: n.cm }); continue; }
-    const hit = ITEM_WORDS.find(([w]) => p.includes(w));
-    if (hit) { const cnt = (p.match(/\b(to|tre|fire|fem|2|3|4|5)\s+(?:under|over)?skab/) || [])[1]; const times = cnt ? (NUMW[cnt] || +cnt) : 1;
-      for (let i = 0; i < times; i++) out.push({ k: hit[1], w: n && !cnt ? n.cm : null }); }
-  }
-  return out;
-}
-function parseOpening(text, type) {
-  const t = text.toLowerCase(); if (/^\s*(nej|ingen|ikke flere|færdig|videre|næste)\b/.test(t)) return null;
-  const wl = wallIn(t), ns = numsIn(t);
-  const bred = t.match(/bred(?:de)?\s*(\d+(?:[.,]\d+)?\s*(?:cm|m|meter)?)/);
-  let width = bred ? numsIn(bred[1])[0]?.cm : null, dist = null;
-  for (const n of ns) { if (bred && n.at >= t.indexOf(bred[0]) && n.at < t.indexOf(bred[0]) + bred[0].length) continue; if (dist == null) dist = n.cm; else if (width == null) width = n.cm; }
-  return { wall: wl, dist: dist ?? null, width: width || (type === 'window' ? 120 : type === 'door2' ? 140 : 90) };
-}
-// "fra venstre, når du kigger på væggen": væg A og B måles fra deres start, C og D fra deres slutning
-const fromLeft = (wl, L, d, w) => (wl === 'A' || wl === 'B') ? d : L - d - w;
-
-let OM = null;
-const OM_STEPS = [
-  { id: 'name', q: () => 'Hvad hedder rummet?', ph: 'Fx køkken' },
-  { id: 'w', q: () => 'Hvor lang er væg A – den øverste væg?', ph: 'Fx 3,45', wl: 'A' },
-  { id: 'l', q: () => 'Hvor lang er væg B – væggen til højre?', ph: 'Fx 4,10', wl: 'B' },
-  { id: 'h', q: () => 'Hvor højt er der til loftet? Sig "videre" for 2,50.', ph: 'Fx 2,40' },
-  { id: 'door', q: () => OM.r.openings.some(o => o.type !== 'window') ? 'Er der flere døre? Sig "nej" for at gå videre.' : 'Hvor er døren? Sig væggen, afstand fra venstre hjørne og bredde – fx "væg C, 60, bred 90".', ph: 'Fx væg C 60 bred 90', multi: true },
-  { id: 'window', q: () => OM.r.openings.some(o => o.type === 'window') ? 'Flere vinduer? Sig "nej" for at gå videre.' : 'Hvor er vinduerne? Fx "væg A, 80, bred 120". Sig "nej" hvis ingen.', ph: 'Fx væg A 80 bred 120', multi: true },
-  ...['A', 'B', 'C', 'D'].map(wl => ({ id: 'run' + wl, wl, q: () => `Hvad står langs væg ${wl}? Sig det fra venstre, fx "køleskab 60, underskab 120, komfur, opvaskemaskine". Sig "intet" hvis tom.`, ph: 'Fx køleskab 60, vask 80, opvaskemaskine' })),
-];
-function omSay(t) { try { if (localStorage.getItem('plantegning.tts') === '0' || !window.speechSynthesis) return; speechSynthesis.cancel(); const u = new SpeechSynthesisUtterance(t); u.lang = 'da-DK'; u.rate = 1.05; speechSynthesis.speak(u); } catch (e) {} }
-function openMeasure(fromPlan) {
-  const name = 'Rum ' + (curFloor().rooms.length + 1);
-  OM = { step: 0, fromPlan, r: { id: uid(), name, w: 300, l: 400, h: DEF_H, x: 0, y: 0, rot: 0, photos: [], openings: [], wallMarks: {}, note: '', c: Date.now() }, items: [], log: [] };
-  const SR = window.SpeechRecognition || window.webkitSpeechRecognition, tts = localStorage.getItem('plantegning.tts') !== '0';
-  openSheet(`${sheetHead('Opmål rum', 'Luk', 'Tilføj rum')}<div class="sh-body">
-    <canvas id="omCv" style="width:100%;height:190px;border-radius:18px;background:#fff;display:block"></canvas>
-    <div id="omQ" style="font-size:19px;font-weight:600;margin:14px 4px 10px;line-height:1.3"></div>
-    <div class="group"><div class="row" style="gap:8px"><input id="omIn" autocomplete="off" enterkeyhint="next" style="flex:1;text-align:left">${SR ? `<button class="xbtn" id="omMic" aria-label="Tal" style="width:44px;height:44px;border-radius:22px">${ico('MIC')}</button>` : ''}</div></div>
-    <div style="display:flex;gap:8px;margin:10px 0 4px;flex-wrap:wrap"><button class="ib solid" id="omNext">Næste</button><button class="ib" id="omSkip">Spring over</button><button class="ib" id="omBack">Tilbage</button>
-      <button class="ib" id="omTts" style="margin-left:auto">${tts ? 'Læs op: til' : 'Læs op: fra'}</button></div>
-    <div class="group-f" id="omHint">${SR ? 'Tryk på mikrofonen og tal, eller brug mikrofonen på tastaturet.' : 'Brug mikrofonen på tastaturet og tal, eller skriv.'}</div>
-    <div class="group-h">Indtil nu</div><div class="group" id="omLog"><div class="row v">Intet endnu</div></div></div>`);
-  bindSheetX();
-  const inp = $('#omIn');
-  $('#omNext').onclick = () => omAnswer(inp.value);
-  inp.onkeydown = e => { if (e.key === 'Enter') { e.preventDefault(); omAnswer(inp.value); } };
-  $('#omSkip').onclick = () => omAnswer('', true);
-  $('#omBack').onclick = () => { if (OM.step > 0) { OM.step--; omShow(); } };
-  $('#omTts').onclick = () => { const on = localStorage.getItem('plantegning.tts') === '0'; localStorage.setItem('plantegning.tts', on ? '1' : '0'); $('#omTts').textContent = on ? 'Læs op: til' : 'Læs op: fra'; if (!on) speechSynthesis?.cancel(); };
-  if (SR) $('#omMic').onclick = () => {
-    try { const rec = new SR(); rec.lang = 'da-DK'; rec.interimResults = true; rec.maxAlternatives = 1; speechSynthesis?.cancel();
-      $('#omMic').style.background = '#ff3b30'; $('#omMic').style.color = '#fff';
-      rec.onresult = e => { const res = e.results[e.results.length - 1]; inp.value = [...e.results].map(x => x[0].transcript).join(' '); if (res.isFinal) { rec.stop(); omAnswer(inp.value); } };
-      rec.onend = rec.onerror = () => { const b = $('#omMic'); if (b) { b.style.background = ''; b.style.color = ''; } };
-      rec.start(); } catch (e) { toast('Brug mikrofonen på tastaturet'); }
-  };
-  $('#shOk').onclick = omFinish;
-  omShow();
-}
-function omShow() {
-  const st = OM_STEPS[OM.step], q = st.q(); $('#omQ').textContent = q; const inp = $('#omIn'); inp.value = ''; inp.placeholder = st.ph;
-  inp.inputMode = (st.id === 'w' || st.id === 'l' || st.id === 'h') ? 'decimal' : 'text';
-  $('#omNext').textContent = OM.step === OM_STEPS.length - 1 ? 'Færdig' : 'Næste';
-  omDraw(st.wl); omLogRender(); omSay(q);
-  setTimeout(() => inp.focus(), 60);
-}
-function omLog(t) { OM.log.push(t); }
-function omLogRender() { $('#omLog').innerHTML = OM.log.length ? OM.log.map(t => `<div class="row" style="font-size:15px">${esc(t)}</div>`).join('') : '<div class="row v">Intet endnu</div>'; }
-function omAnswer(text, skip) {
-  const st = OM_STEPS[OM.step], r = OM.r, t = (text || '').trim(), tl = t.toLowerCase();
-  if (!skip && t) switch (st.id) {
-    case 'name': r.name = t.charAt(0).toUpperCase() + t.slice(1); omLog('Navn: ' + r.name); break;
-    case 'w': case 'l': case 'h': {
-      const n = numsIn(tl)[0]; if (!n && !/videre|næste/.test(tl)) { toast('Sig et mål, fx 3,45'); return; }
-      if (n) { if (n.cm < (st.id === 'h' ? 150 : 50) || n.cm > 3000) { toast('Det mål ser forkert ud – prøv igen'); return; } r[st.id] = n.cm;
-        omLog(st.id === 'h' ? `Loft: ${m(n.cm)} m` : `Væg ${st.id === 'w' ? 'A og C' : 'B og D'}: ${m(n.cm)} m`); }
-      break;
-    }
-    case 'door': case 'window': {
-      const type = st.id === 'window' ? 'window' : /dobbelt/.test(tl) ? 'door2' : 'door', o = parseOpening(tl, type);
-      if (o) { const L = wallLen(r, o.wall), width = Math.min(o.width, L), d = o.dist == null ? (L - width) / 2 : o.dist;
-        const pos = Math.max(0, Math.min(L - width, Math.round(fromLeft(o.wall, L, d, width))));
-        r.openings.push({ id: uid(), type, wall: o.wall, pos, width, flip: 0 });
-        omLog(`${type === 'window' ? 'Vindue' : type === 'door2' ? 'Dobbeltdør' : 'Dør'} i væg ${o.wall}: ${m(width)} m bred, ${m(d)} m fra venstre`); omDraw(o.wall); omLogRender(); $('#omIn').value = '';
-        const q = st.q(); $('#omQ').textContent = q; omSay(q); return; }   // samme trin igen: "flere?"
-      break;
-    }
-    default: if (st.id.startsWith('run')) {
-      const list = parseRun(tl), wl = st.wl, L = wallLen(r, wl); OM.items = OM.items.filter(i => i.wl !== wl);
-      let low = 0, up = 0; const names = [];
-      for (const e of list) {
-        if (e.gap) { low += e.gap; up += e.gap; continue; }
-        const d = ITEM[e.k], w = e.w || d.w, upper = UPPER.has(e.k), cur = upper ? up : low;
-        if (cur + w > L + 1) { toast(`Der er ikke plads til mere på væg ${wl}`); break; }
-        OM.items.push({ wl, k: e.k, w, d: d.d, t: cur + w / 2 }); names.push(`${d.n} ${m(w)}`);
-        if (upper) up += w; else low += w;
-      }
-      if (names.length) omLog(`Væg ${wl}: ${names.join(', ')}`);
-    }
-  }
-  if (OM.step < OM_STEPS.length - 1) { OM.step++; omShow(); } else omFinish();
-}
-// Elementernes placering: midtpunkt t målt fra venstre, når man kigger på væggen
-function omPlaceItems(r) {
-  return OM.items.map(i => { const g = wallGeom(r, i.wl), t = (i.wl === 'A' || i.wl === 'B') ? i.t : g.L - i.t, base = { A: 0, B: 90, C: 180, D: 270 }[i.wl];
-    const p = rp(r, g.s[0] + g.u[0] * t - g.out[0] * i.d / 2, g.s[1] + g.u[1] * t - g.out[1] * i.d / 2);
-    return { id: uid(), k: i.k, x: Math.round(p.x), y: Math.round(p.y), w: i.w, d: i.d, rot: (base + (r.rot || 0)) % 360, c: Date.now() }; });
-}
-function omDraw(wl) {
-  const cv = $('#omCv'); if (!cv) return; const b = cv.getBoundingClientRect(), dpr = devicePixelRatio || 1; cv.width = b.width * dpr; cv.height = b.height * dpr;
-  const ctx = cv.getContext('2d'); ctx.setTransform(dpr, 0, 0, dpr, 0, 0); const col = colors(true); ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, b.width, b.height);
-  const r = { ...OM.r, x: 0, y: 0 }, f = { rooms: [r], walls: [], items: omPlaceItems(r), marks: [], areas: [] };
-  const v = fitView({ x: -60, y: -60, w: r.w + 120, h: r.l + 120 }, b.width, b.height, 8);
-  LBL = []; drawRoom(ctx, r, v, col, {}); for (const it of f.items) drawItem(ctx, it, v, col, false);
-  drawRoom(ctx, r, v, col, { layer: 'top', allDims: true, letters: true, selWall: wl, fs: 11, nameFs: 14 }); LBL = null;
-}
-function omFinish() {
-  const r = OM.r, f = curFloor(); snapUndo?.();
-  Object.assign(r, nextSpot()); f.rooms.push(r); f.items.push(...omPlaceItems(r));
-  touch(); closeSheet(); speechSynthesis?.cancel(); toast(`${r.name} er tegnet`);
-  if (OM.fromPlan) { sel = { kind: 'room', ref: r }; tool = 'select'; changed(); renderPlanUI(); fit(); } else renderSag();
-  OM = null;
-}
-
 </script>
 </body>
 </html>
