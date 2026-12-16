@@ -1,8 +1,9 @@
 <!doctype html>
 <!--
   Plantegning – webapp til besigtigelser
-  Version 2.3.0 (16.12.2026)
+  Version 2.3.1 (16.12.2026)
   Ændringslog:
+  2.3.1  Skader og fotos får ikke automatisk nummer. Skriv selv et nummer i feltet "Nr.", hvis du vil.
   2.3.0  Hold og træk døre, vinduer, inventar og markeringer fra Indsæt ud på tegningen.
          Inventar: "Kopiér ved siden af" og træk i det blå hjørne for at ændre størrelse.
          Ny markering "Skadens udspring" (rød cirkel med ringe) under Skader og fotos.
@@ -339,7 +340,7 @@ svg{display:block}
 <div class="toast" id="toast"></div>
 <script>
 'use strict';
-const VERSION = '2.3.0';
+const VERSION = '2.3.1';
 /* Fejllog: gemmes KUN lokalt (localStorage), sendes aldrig. Kun fejltekst + linje, ingen sagsdata. */
 const ERRK = 'plantegning.errlog';
 function errLog() { try { return JSON.parse(localStorage.getItem(ERRK) || '[]'); } catch { return []; } }
@@ -1227,8 +1228,8 @@ function damageList(s) {
   });
   // Farvede vægge og gulvflader får ikke nummer (de står kun med farve i listen, sidst)
   const isW = e => e.kind === 'wall' || e.kind === 'roomwall' || e.kind === 'area';
-  out.sort((a, b) => (isW(a) - isW(b)) || a.c - b.c); let n = 0; out.forEach(e => e.n = isW(e) ? '' : ++n);
-  photos.sort((a, b) => a.c - b.c).forEach((e, i) => e.n = 'F' + (i + 1));
+  out.sort((a, b) => (isW(a) - isW(b)) || a.c - b.c); out.forEach(e => e.n = isW(e) ? '' : String(e.ref.num || ''));
+  photos.sort((a, b) => a.c - b.c).forEach(e => e.n = String(e.ref.num || ''));
   const map = new Map(); for (const e of [...out, ...photos]) map.set(e.key, e.n);
   return { list: out, photos, map };
 }
@@ -1698,7 +1699,7 @@ function iconFor(key, c) {
   const [kind, k] = key.split(':');
   if (kind === 'ms') { drawDim(ctx, { x1: 10, y1: 52, x2: 86, y2: 52 }, { s: 1, ox: 0, oy: 0 }, col, false); return; }
   if (kind === 'it') { const d = ITEM[k], s = 76 / Math.max(d.w, d.d); ctx.save(); ctx.translate(48 - d.w * s / 2, 48 - d.d * s / 2); ctx.scale(s, s); prepItemCtx(ctx, col, s); ctx.lineWidth = 2.2 / s; d.fn(ctx, d.w, d.d); ctx.restore(); }
-  else if (kind === 'mk') drawMark(ctx, { type: k, x: 0, y: 0, dir: 0, value: 28 }, { s: 1, ox: k === 'moist' ? 28 : 48, oy: k === 'photo' ? 66 : 48 }, col, k === 'photo' ? 'F' : k === 'moist' ? '' : '!', false, 20, true);
+  else if (kind === 'mk') drawMark(ctx, { type: k, x: 0, y: 0, dir: 0, value: 28 }, { s: 1, ox: k === 'moist' ? 28 : 48, oy: k === 'photo' ? 66 : 48 }, col, '', false, 20, true);
   else {
     const o = { type: k, pos: 14, width: 68, flip: 0 }, v = { s: 1 };
     ctx.beginPath(); ctx.moveTo(6, 70); ctx.lineTo(90, 70); ctx.lineWidth = 8; ctx.strokeStyle = col.wall; ctx.stroke();
@@ -1858,22 +1859,24 @@ matRow(r.mat) +
     case 'mark': {
       const nm = MARKS[r.type][0], n = dl.map.get(r.id);
       if (r.type === 'photo') {
-        h = head(`Fotopunkt ${n}`, 'Drej pilen mod det, du fotograferer', delBtn) +
+        h = head(`Fotopunkt${n ? ' ' + esc(n) : ''}`, 'Drej pilen mod det, du fotograferer', delBtn) + `<div class="fr"><label>Nr.</label><input id="iNum" maxlength="4" autocomplete="off" placeholder="Intet" value="${esc(r.num || '')}"></div>` +
           `<div class="ithumbs">${r.photos.map(p => `<img data-ph="${p}" alt="">`).join('')}</div>
           <div class="fr"><button class="ib solid" id="iCam">${ico('CAM')}Tag foto</button><button class="ib" id="iL" aria-label="Drej til venstre">↺ 45°</button><button class="ib" id="iR" aria-label="Drej til højre">↻ 45°</button></div>
           <div class="fr"><textarea id="iNote" placeholder="Hvad viser fotoet?">${esc(r.note)}</textarea></div>`;
         after = () => {
           $$('#insp [data-ph]').forEach(async i => { i.src = await photoUrl(i.dataset.ph); i.onclick = () => openViewer(i.dataset.ph, r.photos); });
+          const inN = $('#iNum'); inN.onchange = () => { const v = inN.value.trim(); snapUndo(); if (v) r.num = v; else delete r.num; changed(); showInspector(); }; inN.onkeydown = e => { if (e.key === 'Enter') inN.blur(); };
           $('#iCam').onclick = () => pickPhotos(ids => { r.photos.push(...ids); changed(); showInspector(); });
           $('#iL').onclick = () => { snapUndo(); r.dir = ((r.dir || 0) + 315) % 360; changed(); };
           $('#iR').onclick = () => { snapUndo(); r.dir = ((r.dir || 0) + 45) % 360; changed(); };
           $('#iNote').onchange = () => { r.note = $('#iNote').value; changed(); };
         };
       } else {
-        h = head(`${nm} · nr. ${n}`, r.type === 'moist' ? `Grøn under ${settings.lowMax} % · rød fra ${settings.highMin} %` : 'Træk for at flytte', delBtn) +
+        h = head(`${nm}${n ? ' · nr. ' + esc(n) : ''}`, r.type === 'moist' ? `Grøn under ${settings.lowMax} % · rød fra ${settings.highMin} %` : 'Træk for at flytte', delBtn) +
           (r.type === 'moist' ? `<div class="fr"><label>Måling</label><input id="iVal" inputmode="decimal" value="${String(r.value).replace('.', ',')}"><span class="is">%</span></div>` : '') +
-          `<div class="fr"><textarea id="iNote" placeholder="Note">${esc(r.note)}</textarea></div>`;
+          `<div class="fr"><label>Nr.</label><input id="iNum" maxlength="4" autocomplete="off" placeholder="Intet" value="${esc(r.num || '')}"></div><div class="fr"><textarea id="iNote" placeholder="Note">${esc(r.note)}</textarea></div>`;
         after = () => {
+          const inN = $('#iNum'); inN.onchange = () => { const v = inN.value.trim(); snapUndo(); if (v) r.num = v; else delete r.num; changed(); showInspector(); }; inN.onkeydown = e => { if (e.key === 'Enter') inN.blur(); };
           const iv = $('#iVal'); if (iv) { iv.onchange = () => { const v = parseNum(iv.value); if (v >= 0) { r.value = v; changed(); } }; iv.onkeydown = e => { if (e.key === 'Enter') iv.blur(); }; }
           $('#iNote').onchange = () => { r.note = $('#iNote').value; changed(); };
         };
@@ -2053,7 +2056,7 @@ async function buildPages(withPhotos) {
     const xs = [90, 150, 450, 860];
     ROW(['Nr.', 'Etage / rum', 'Beskrivelse', 'Omfang'], xs, true);
     for (const e of dl.list) {
-      ROW([e.n || "■", `${e.f.name}${e.room ? ' / ' + e.room : ''}`, e.desc, e.size], xs, false, e.color);
+      ROW([e.n || (e.kind === 'mark' ? '●' : '■'), `${e.f.name}${e.room ? ' / ' + e.room : ''}`, e.desc, e.size], xs, false, e.color);
       if (e.note) { x.font = `italic 18px ${FONT}`; for (const line of wrap(x, e.note, PW - 450 - 90)) { need(28); x.fillStyle = '#6e6e73'; x.fillText(line, 450, y - 4); y += 26; } }
     }
     // Summer pr. betydning
@@ -2064,7 +2067,7 @@ async function buildPages(withPhotos) {
   // Fotos
   if (withPhotos) {
     const items = [];
-    for (const p of dl.photos) p.ref.photos.forEach((id, i) => items.push({ id, cap: `${p.n}${p.ref.photos.length > 1 ? '.' + (i + 1) : ''} · ${p.f.name}${p.room ? ' / ' + p.room : ''}${p.ref.note ? ' · ' + p.ref.note : ''}` }));
+    for (const p of dl.photos) p.ref.photos.forEach((id, i) => items.push({ id, cap: `${p.n ? 'Foto ' + p.n + (p.ref.photos.length > 1 ? '.' + (i + 1) : '') + ' · ' : ''}${p.f.name}${p.room ? ' / ' + p.room : ''}${p.ref.note ? ' · ' + p.ref.note : ''}` }));
     for (const f of sag.floors) for (const r of f.rooms) (r.photos || []).forEach((id, i) => items.push({ id, cap: `${f.name} / ${r.name} – foto ${i + 1}` }));
     for (let i = 0; i < items.length; i += 4) {
       const [pc, px] = pageCanvas(); pages.push(pc); titles.push('Fotos');
