@@ -1,8 +1,15 @@
 <!doctype html>
 <!--
   Plantegning – webapp til besigtigelser
-  Version 2.0.0 (16.12.2026)
+  Version 2.0.1 (16.12.2026)
   Ændringslog:
+  2.0.1  Ting kan trækkes rundt i alle værktøjer (ikke kun "Vælg").
+         Tegningen kan flyttes med højre/midterste musetast eller mellemrum+træk.
+         Markeringer er mindre og viser deres tekst under cirklen.
+         Kategorierne i "Indsæt" brydes over flere linjer, så alle kan ses.
+         Et stykke af en væg kan markeres: træk langs væggen med Farve,
+         eller skriv fra/til under væggen.
+         Appen opdaterer sig selv, næste gang den låses.
   2.0.0  Stor opdatering:
          - Etager (fx Kælder, Stue, 1. sal) med hver sin tegning.
          - Tegn selv: frie vægge og rum direkte på tegningen.
@@ -173,7 +180,7 @@ svg{display:block}
 .sh-head{display:flex;align-items:center;justify-content:space-between;padding:6px 14px;min-height:56px;flex:none}
 .sh-head b{font-size:17px}
 .sh-body{overflow-y:auto;padding:0 16px calc(20px + env(safe-area-inset-bottom))}
-.cats{display:flex;gap:8px;overflow-x:auto;padding-bottom:12px;scrollbar-width:none}
+.cats{display:flex;flex-wrap:wrap;gap:8px;padding-bottom:12px}
 .cats::-webkit-scrollbar{display:none}
 .cats button{background:var(--cell)}
 .items{display:grid;grid-template-columns:repeat(3,1fr);gap:8px}
@@ -198,7 +205,7 @@ svg{display:block}
   .dock{left:50%;right:auto;transform:translateX(-50%);top:calc(env(safe-area-inset-top) + 74px);bottom:auto;width:560px}
   .palette{left:50%;right:auto;transform:translateX(-50%);top:calc(env(safe-area-inset-top) + 152px);bottom:auto;width:460px}
   .insp{left:auto;right:16px;top:80px;bottom:auto;width:340px;max-height:calc(100dvh - 110px)}
-  .hint{top:auto;bottom:18px}
+  .hint{top:auto;bottom:44px}
   .planTitle{top:auto;bottom:56px}
   .sheet{left:50%;right:auto;width:560px;transform:translate(-50%,110%);bottom:20px}
   .sheet.show{transform:translate(-50%,0)}
@@ -270,7 +277,7 @@ svg{display:block}
     <button class="glass gbtn undo" id="btnUndo" aria-label="Fortryd" disabled>%I_UNDO%</button>
   </div>
   <button class="glass gbtn" id="btnFit" aria-label="Vis hele tegningen" style="position:absolute;z-index:5;right:max(14px,env(safe-area-inset-right));top:calc(env(safe-area-inset-top) + 112px)">%I_FIT%</button>
-  <div class="kbd">Rul for at zoome · træk i tom flade for at flytte · <b>Ctrl</b>+<b>Z</b> fortryd · <b>Delete</b> slet · <b>Esc</b> fravælg</div>
+  <div class="kbd">Rul for at zoome · højreklik-træk eller <b>Mellemrum</b>+træk for at flytte · <b>Ctrl</b>+<b>Z</b> fortryd · <b>Delete</b> slet · <b>Esc</b> fravælg</div>
 </section>
 
 <div class="backdrop hidden" id="backdrop"></div>
@@ -287,7 +294,7 @@ svg{display:block}
 <div class="toast" id="toast"></div>
 <script>
 'use strict';
-const VERSION = '2.0.0';
+const VERSION = '2.0.1';
 const WALL = 10;          // vægtykkelse (cm)
 const DEF_H = 250;        // standard rumhøjde (cm)
 const ICONS = {
@@ -449,6 +456,7 @@ document.addEventListener('keydown', e => {
   if (/^\d$/.test(e.key)) key(e.key); else if (e.key === 'Backspace') key('del'); else if (e.key === 'Enter') key('ok');
 });
 function showLock(mode) {
+  if (typeof newVersion !== 'undefined' && newVersion && mode === 'unlock') { location.reload(); return; }
   lockMode = mode; pin = ''; pinFirst = '';
   $('#lockTitle').textContent = mode !== 'unlock' ? 'Vælg en kode' : 'Indtast kode';
   $('#lockSub').textContent = mode !== 'unlock' ? 'Mindst 6 cifre. Koden låser alle sager og fotos. Den kan ikke nulstilles, så skriv den ned et sikkert sted.' : 'Plantegning er låst';
@@ -859,6 +867,9 @@ function toLocal(r, wx, wy) {  // verden -> rummets lokale punkt
   const x = wx - r.x, y = wy - r.y;
   switch (r.rot || 0) { case 90: return { x: y, y: r.l - x }; case 180: return { x: r.w - x, y: r.l - y }; case 270: return { x: r.w - y, y: x }; default: return { x, y }; }
 }
+// Markeret stykke af en væg: [fra, til] i cm fra væggens start
+function segOf(mk, L) { const a = Math.max(0, Math.min(L, mk.from || 0)), b = mk.len == null ? L : Math.max(a, Math.min(L, a + mk.len)); return [a, b]; }
+function isPart(mk, L) { const [a, b] = segOf(mk, L); return a > .5 || b < L - .5; }
 function wallGeom(r, w) {
   switch (w) {
     case 'A': return { s: [0, 0], u: [1, 0], L: r.w, out: [0, -1] };
@@ -989,7 +1000,7 @@ function drawRoom(ctx, r, v, col, opt = {}) {
   poly([[-h, -h], [r.w + h, -h], [r.w + h, r.l + h], [-h, r.l + h]]); ctx.lineJoin = 'miter'; ctx.lineWidth = lw; ctx.strokeStyle = opt.selected ? col.sel : col.wall; ctx.stroke();
   // Farvede vægge
   for (const [wl, mk] of Object.entries(r.wallMarks || {})) {
-    const g = wallGeom(r, wl), a = P(g.s[0] + g.out[0] * h, g.s[1] + g.out[1] * h), b = P(g.s[0] + g.u[0] * g.L + g.out[0] * h, g.s[1] + g.u[1] * g.L + g.out[1] * h);
+    const g = wallGeom(r, wl), [s0, s1] = segOf(mk, g.L), a = P(g.s[0] + g.u[0] * s0 + g.out[0] * h, g.s[1] + g.u[1] * s0 + g.out[1] * h), b = P(g.s[0] + g.u[0] * s1 + g.out[0] * h, g.s[1] + g.u[1] * s1 + g.out[1] * h);
     ctx.beginPath(); ctx.moveTo(a.x, a.y); ctx.lineTo(b.x, b.y); ctx.lineWidth = lw + 1; ctx.strokeStyle = mk.color; ctx.lineCap = 'butt'; ctx.stroke();
   }
   if (opt.selWall) {
@@ -1021,8 +1032,9 @@ function drawRoom(ctx, r, v, col, opt = {}) {
 function drawWall(ctx, w, v, col, opt = {}) {
   const S = (x, y) => ({ x: x * v.s + v.ox, y: y * v.s + v.oy });
   const a = S(w.x1, w.y1), b = S(w.x2, w.y2), lw = Math.max(2.5, WALL * v.s);
-  ctx.beginPath(); ctx.moveTo(a.x, a.y); ctx.lineTo(b.x, b.y); ctx.lineCap = 'square'; ctx.lineWidth = lw; ctx.strokeStyle = opt.selected ? col.sel : (w.mark ? w.mark.color : col.wall); ctx.stroke(); ctx.lineCap = 'butt';
+  ctx.beginPath(); ctx.moveTo(a.x, a.y); ctx.lineTo(b.x, b.y); ctx.lineCap = 'square'; ctx.lineWidth = lw; ctx.strokeStyle = opt.selected ? col.sel : (w.mark && !isPart(w.mark, wlen(w)) ? w.mark.color : col.wall); ctx.stroke(); ctx.lineCap = 'butt';
   const L = wlen(w) || 1, ux = (w.x2 - w.x1) / L, uy = (w.y2 - w.y1) / L, nx = -uy, ny = ux;
+  if (w.mark && isPart(w.mark, L)) { const [s0, s1] = segOf(w.mark, L), p = S(w.x1 + ux * s0, w.y1 + uy * s0), q = S(w.x1 + ux * s1, w.y1 + uy * s1); ctx.beginPath(); ctx.moveTo(p.x, p.y); ctx.lineTo(q.x, q.y); ctx.lineWidth = lw + 1; ctx.strokeStyle = w.mark.color; ctx.stroke(); }
   for (const o of w.openings || []) drawOpening(ctx, (d, k) => S(w.x1 + ux * d + nx * (k - WALL / 2), w.y1 + uy * d + ny * (k - WALL / 2)), o, WALL, lw, col, v.s);
   // Længde
   const fs = opt.fs || 12, mid = S((w.x1 + w.x2) / 2 + nx * (WALL + fs * 1.1 / v.s), (w.y1 + w.y2) / 2 + ny * (WALL + fs * 1.1 / v.s));
@@ -1041,19 +1053,29 @@ function drawArea(ctx, a, v, col, sel) {
   ctx.stroke(); ctx.restore();
   ctx.strokeStyle = sel ? col.sel : a.color; ctx.lineWidth = sel ? 2.5 : 1.5; ctx.setLineDash(sel ? [] : [6, 4]); ctx.strokeRect(x, y, w, h); ctx.setLineDash([]);
 }
-function drawMark(ctx, k, v, col, num, sel, fs = 12) {
-  const x = k.x * v.s + v.ox, y = k.y * v.s + v.oy, r = fs * 1.15;
+function drawMark(ctx, k, v, col, num, sel, fs = 12, noLabel) {
+  const x = k.x * v.s + v.ox, y = k.y * v.s + v.oy, r = fs * .85;
   if (k.type === 'photo') {
     const a = (k.dir || 0) * Math.PI / 180 - Math.PI / 2;
     ctx.beginPath(); ctx.moveTo(x, y); ctx.arc(x, y, r * 3.6, a - .45, a + .45); ctx.closePath(); ctx.fillStyle = 'rgba(88,86,214,.22)'; ctx.fill();
   }
   const color = k.type === 'moist' ? moistColor(k.value) : MARKS[k.type][1];
   ctx.beginPath(); ctx.arc(x, y, r, 0, 7); ctx.fillStyle = color; ctx.fill(); ctx.lineWidth = sel ? 3.5 : 2.5; ctx.strokeStyle = sel ? col.sel : '#fff'; ctx.stroke();
-  ctx.fillStyle = '#fff'; ctx.font = `700 ${fs * (String(num).length > 2 ? .8 : 1)}px ${FONT}`; ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.fillText(num, x, y + .5);
+  ctx.fillStyle = '#fff'; ctx.font = `700 ${fs * (String(num).length > 1 ? .62 : .78)}px ${FONT}`; ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.fillText(num, x, y + .5);
   if (k.type === 'moist') {
     const t = String(k.value).replace('.', ',') + ' %'; ctx.font = `600 ${fs}px ${FONT}`; const w = ctx.measureText(t).width + fs;
     ctx.fillStyle = col.canvas; RR(ctx, x + r + 3, y - fs * .85, w, fs * 1.7, fs * .85); ctx.fill(); ctx.strokeStyle = color; ctx.lineWidth = 2; ctx.stroke();
     ctx.fillStyle = col.text; ctx.fillText(t, x + r + 3 + w / 2, y + .5);
+  }
+  // Tekst under cirklen: noten, ellers typen (fx "Skimmel")
+  if (!noLabel) {
+    let t = (k.note || '').trim() || (k.type === 'photo' || k.type === 'moist' ? '' : MARKS[k.type][0]);
+    if (t) {
+      if (t.length > 28) t = t.slice(0, 27) + '…';
+      ctx.font = `600 ${fs * .85}px ${FONT}`; ctx.textAlign = 'center'; ctx.textBaseline = 'top';
+      ctx.lineJoin = 'round'; ctx.lineWidth = 4; ctx.strokeStyle = col.canvas; ctx.strokeText(t, x, y + r + 4);
+      ctx.fillStyle = col.text; ctx.fillText(t, x, y + r + 4); ctx.textBaseline = 'middle';
+    }
   }
 }
 /* Nummerering af alle skader i sagen (samme numre på tegning og i PDF) */
@@ -1061,8 +1083,8 @@ function damageList(s) {
   const out = [], photos = [];
   s.floors.forEach((f, fi) => {
     for (const a of f.areas) { const r = roomAtPoint(f, a.x + a.w / 2, a.y + a.h / 2); out.push({ c: a.c, fi, f, kind: 'area', ref: a, key: a.id, color: a.color, room: r?.name || '', desc: (s.legend[a.color] || 'Markering') + ' på gulv', size: m2v(a.w * a.h) + ' m²', area: a.w * a.h, surf: 'gulv', note: a.note }); }
-    for (const r of f.rooms) for (const [wl, mk] of Object.entries(r.wallMarks || {})) { const L = wallLen(r, wl), hh = mk.h || r.h || DEF_H; out.push({ c: mk.c, fi, f, kind: 'roomwall', ref: r, wl, key: r.id + ':' + wl, color: mk.color, room: r.name, desc: (s.legend[mk.color] || 'Markering') + ' i væg ' + wl, size: `${m(L)} × ${m(hh)} m = ${m2v(L * hh)} m²`, area: L * hh, surf: 'væg', note: mk.note }); }
-    for (const w of f.walls) if (w.mark) { const L = wlen(w), hh = w.mark.h || DEF_H, r = roomAtPoint(f, (w.x1 + w.x2) / 2, (w.y1 + w.y2) / 2); out.push({ c: w.mark.c, fi, f, kind: 'wall', ref: w, key: w.id, color: w.mark.color, room: r?.name || '', desc: (s.legend[w.mark.color] || 'Markering') + ' på væg', size: `${m(L)} × ${m(hh)} m = ${m2v(L * hh)} m²`, area: L * hh, surf: 'væg', note: w.mark.note }); }
+    for (const r of f.rooms) for (const [wl, mk] of Object.entries(r.wallMarks || {})) { const [s0, s1] = segOf(mk, wallLen(r, wl)), L = s1 - s0, hh = mk.h || r.h || DEF_H; out.push({ c: mk.c, fi, f, kind: 'roomwall', ref: r, wl, key: r.id + ':' + wl, color: mk.color, room: r.name, desc: (s.legend[mk.color] || 'Markering') + ' i væg ' + wl, size: `${m(L)} × ${m(hh)} m = ${m2v(L * hh)} m²`, area: L * hh, surf: 'væg', note: mk.note }); }
+    for (const w of f.walls) if (w.mark) { const [s0, s1] = segOf(w.mark, wlen(w)), L = s1 - s0, hh = w.mark.h || DEF_H, r = roomAtPoint(f, (w.x1 + w.x2) / 2, (w.y1 + w.y2) / 2); out.push({ c: w.mark.c, fi, f, kind: 'wall', ref: w, key: w.id, color: w.mark.color, room: r?.name || '', desc: (s.legend[w.mark.color] || 'Markering') + ' på væg', size: `${m(L)} × ${m(hh)} m = ${m2v(L * hh)} m²`, area: L * hh, surf: 'væg', note: w.mark.note }); }
     for (const k of f.marks) { const r = roomAtPoint(f, k.x, k.y); if (k.type === 'photo') photos.push({ c: k.c, fi, f, ref: k, key: k.id, room: r?.name || '' }); else out.push({ c: k.c, fi, f, kind: 'mark', ref: k, key: k.id, color: k.type === 'moist' ? moistColor(k.value) : MARKS[k.type][1], room: r?.name || '', desc: MARKS[k.type][0] + (k.type === 'moist' ? '' : ''), size: k.type === 'moist' ? String(k.value).replace('.', ',') + ' %' : '', note: k.note }); }
   });
   out.sort((a, b) => a.c - b.c).forEach((e, i) => e.n = i + 1);
@@ -1080,8 +1102,8 @@ function drawFloor(ctx, f, v, col, opt = {}) {
   const fs = opt.fs || 12;
   // Numre på farvede flader og vægge
   for (const a of f.areas) { const n = dl.map.get(a.id); badge(ctx, (a.x + a.w / 2) * v.s + v.ox, (a.y + a.h / 2) * v.s + v.oy, `${n} · ${m2v(a.w * a.h)} m²`, a.color, fs); }
-  for (const r of f.rooms) for (const [wl, mk] of Object.entries(r.wallMarks || {})) { const g = wallGeom(r, wl), p = rp(r, g.s[0] + g.u[0] * g.L / 2 - g.out[0] * 22, g.s[1] + g.u[1] * g.L / 2 - g.out[1] * 22); badge(ctx, p.x * v.s + v.ox, p.y * v.s + v.oy, String(dl.map.get(r.id + ':' + wl)), mk.color, fs); }
-  for (const w of f.walls) if (w.mark) badge(ctx, (w.x1 + w.x2) / 2 * v.s + v.ox, (w.y1 + w.y2) / 2 * v.s + v.oy, String(dl.map.get(w.id)), w.mark.color, fs);
+  for (const r of f.rooms) for (const [wl, mk] of Object.entries(r.wallMarks || {})) { const g = wallGeom(r, wl), [s0, s1] = segOf(mk, g.L), mid = (s0 + s1) / 2, p = rp(r, g.s[0] + g.u[0] * mid - g.out[0] * 22, g.s[1] + g.u[1] * mid - g.out[1] * 22); badge(ctx, p.x * v.s + v.ox, p.y * v.s + v.oy, String(dl.map.get(r.id + ':' + wl)), mk.color, fs); }
+  for (const w of f.walls) if (w.mark) { const L = wlen(w) || 1, [s0, s1] = segOf(w.mark, L), t = (s0 + s1) / 2 / L; badge(ctx, (w.x1 + (w.x2 - w.x1) * t) * v.s + v.ox, (w.y1 + (w.y2 - w.y1) * t) * v.s + v.oy, String(dl.map.get(w.id)), w.mark.color, fs); }
   for (const k of f.marks) drawMark(ctx, k, v, col, dl.map.get(k.id), sel.ref === k, fs);
 }
 function drawGrid(ctx, v, W, H, col) {
@@ -1111,7 +1133,7 @@ function fitView(b, W, H, margin = 20) { const s = Math.min((W - margin * 2) / b
 let view = null, sel = null, tool = 'select', placing = null, paintColor = PALETTE[0], undoStack = [];
 const cv = $('#planCanvas');
 const TOOLS = [['select', 'Vælg', 'SELECT'], ['wall', 'Væg', 'WALL'], ['room', 'Rum', 'ROOM'], ['add', 'Indsæt', 'ADD'], ['paint', 'Farve', 'PAINT']];
-const HINTS = { select: 'Tryk for at vælge · træk for at flytte', wall: 'Træk for at tegne en væg', room: 'Træk for at tegne et rum', paint: 'Tryk på en væg eller træk på gulvet' };
+const HINTS = { select: 'Tryk for at vælge · træk for at flytte', wall: 'Træk for at tegne en væg', room: 'Træk for at tegne et rum', paint: 'Tryk eller træk på en væg eller gulvet' };
 function openPlan() { sel = null; undoStack = []; view = null; tool = 'select'; placing = null; push('scrPlan'); setTimeout(() => { sizePlan(); fit(); renderPlanUI(); }, 40); }
 function renderPlanUI() {
   if (!sag) return;
@@ -1166,6 +1188,7 @@ function drawPlanNow() {
 function drawDraft(ctx, col) {
   const S = (x, y) => ({ x: x * view.s + view.ox, y: y * view.s + view.oy });
   ctx.strokeStyle = col.sel; ctx.fillStyle = hexA('#007aff', .1); ctx.lineWidth = Math.max(2.5, WALL * view.s);
+  if (draft.type === 'wseg') { const { g, t0, t1 } = draft, L = g.L || 1, P = t => S(g.a.x + (g.b.x - g.a.x) * t / L, g.a.y + (g.b.y - g.a.y) * t / L), a = P(Math.min(t0, t1)), b = P(Math.max(t0, t1)); ctx.beginPath(); ctx.moveTo(a.x, a.y); ctx.lineTo(b.x, b.y); ctx.strokeStyle = paintColor; ctx.lineWidth += 3; ctx.stroke(); label(ctx, (a.x + b.x) / 2, (a.y + b.y) / 2 - 24, m(Math.abs(t1 - t0)) + ' m'); return; }
   if (draft.type === 'wall') { const a = S(draft.x1, draft.y1), b = S(draft.x2, draft.y2); ctx.beginPath(); ctx.moveTo(a.x, a.y); ctx.lineTo(b.x, b.y); ctx.stroke(); label(ctx, (a.x + b.x) / 2, (a.y + b.y) / 2 - 22, m(Math.hypot(draft.x2 - draft.x1, draft.y2 - draft.y1)) + ' m'); }
   else { const a = S(draft.x, draft.y); const w = draft.w * view.s, h = draft.h * view.s; ctx.lineWidth = draft.type === 'area' ? 2 : ctx.lineWidth; if (draft.type === 'area') { ctx.strokeStyle = paintColor; ctx.fillStyle = hexA(paintColor, .2); }
     ctx.fillRect(a.x, a.y, w, h); ctx.strokeRect(a.x, a.y, w, h); label(ctx, a.x + w / 2, a.y + h / 2, `${m(draft.w)} × ${m(draft.h)} m · ${m2v(draft.w * draft.h)} m²`); }
@@ -1224,14 +1247,18 @@ function hitTest(px, py) {
   return null;
 }
 // Nærmeste væg (til døre og vinduer)
-function nearestWall(wx, wy) {
-  const f = curFloor(), tol = 30 / view.s; let best = null, bd = tol;
+function nearestWall(wx, wy, px = 30) {
+  const f = curFloor(), tol = px / view.s; let best = null, bd = tol;
   for (const r of f.rooms) for (const wl of ['A', 'B', 'C', 'D']) {
     const g = wallGeom(r, wl), a = rp(r, g.s[0], g.s[1]), b = rp(r, g.s[0] + g.u[0] * g.L, g.s[1] + g.u[1] * g.L), q = segDist(wx, wy, a.x, a.y, b.x, b.y);
     if (q.d < bd) { bd = q.d; best = { room: r, wl, t: q.t * g.L, L: g.L }; }
   }
   for (const w of f.walls) { const q = segDist(wx, wy, w.x1, w.y1, w.x2, w.y2); if (q.d < bd) { bd = q.d; best = { wall: w, t: q.t * wlen(w), L: wlen(w) }; } }
   return best;
+}
+function wallEnds(nw) {
+  if (nw.wall) { const w = nw.wall; return { a: { x: w.x1, y: w.y1 }, b: { x: w.x2, y: w.y2 }, L: wlen(w) }; }
+  const g = wallGeom(nw.room, nw.wl); return { a: rp(nw.room, g.s[0], g.s[1]), b: rp(nw.room, g.s[0] + g.u[0] * g.L, g.s[1] + g.u[1] * g.L), L: g.L };
 }
 
 /* Pegeredskab: tryk, træk, knib */
@@ -1247,11 +1274,14 @@ cv.addEventListener('pointerdown', e => {
   }
   if (ptrs.size > 2) return;
   const p = loc(e), w = toW(p);
-  gest = { p0: p, w0: w, moved: false, v0: { ...view } };
-  if (tool === 'select' && !placing) {
+  gest = { p0: p, w0: w, moved: false, v0: { ...view }, pan: e.button === 1 || e.button === 2 || spaceDown };
+  if (!placing && !gest.pan) {
     let h = hitTest(p.x, p.y);
     if (sel?.kind === 'wall') { for (const end of [1, 2]) { const ex = sel.ref['x' + end], ey = sel.ref['y' + end]; if (Math.hypot(ex - w.x, ey - w.y) < 22 / view.s) h = { kind: 'wallend', ref: sel.ref, end }; } }
+    // I de andre værktøjer kan markeringer, inventar og det valgte stadig trækkes rundt
+    if (tool !== 'select' && h && !(h.kind === 'mark' || h.kind === 'item' || h.kind === 'wallend' || (sel && h.ref === sel.ref && h.kind === sel.kind && tool !== 'paint'))) h = null;
     gest.hit = h;
+    if (!h && tool === 'paint') gest.nw = nearestWall(w.x, w.y, 18);
     if (h) gest.start = JSON.parse(JSON.stringify(h.kind === 'roomwall' ? { x: h.ref.x, y: h.ref.y } : h.ref));
   }
 });
@@ -1269,8 +1299,10 @@ cv.addEventListener('pointermove', e => {
   const first = !gest.moved; gest.moved = true;
   const w = toW(p), dwx = w.x - gest.w0.x, dwy = w.y - gest.w0.y;
   if (placing) return;
-  if (tool === 'wall') { const a = snapPt(gest.w0.x, gest.w0.y), b = snapAngle(a.x, a.y, snapPt(w.x, w.y)); draft = { type: 'wall', x1: a.x, y1: a.y, x2: b.x, y2: b.y }; drawPlan(); return; }
-  if (tool === 'room' || tool === 'paint') {
+  if (gest.pan) { view = { ...gest.v0, ox: gest.v0.ox + dx, oy: gest.v0.oy + dy }; drawPlan(); return; }
+  if (!gest.hit && tool === 'wall') { const a = snapPt(gest.w0.x, gest.w0.y), b = snapAngle(a.x, a.y, snapPt(w.x, w.y)); draft = { type: 'wall', x1: a.x, y1: a.y, x2: b.x, y2: b.y }; drawPlan(); return; }
+  if (!gest.hit && gest.nw) { const g = wallEnds(gest.nw), q = segDist(w.x, w.y, g.a.x, g.a.y, g.b.x, g.b.y), r5 = v => Math.round(v / 5) * 5; draft = { type: 'wseg', nw: gest.nw, g, t0: r5(gest.nw.t), t1: r5(q.t * g.L) }; drawPlan(); return; }
+  if (!gest.hit && (tool === 'room' || tool === 'paint')) {
     const a = { x: Math.round(Math.min(gest.w0.x, w.x) / 5) * 5, y: Math.round(Math.min(gest.w0.y, w.y) / 5) * 5 };
     draft = { type: tool === 'room' ? 'room' : 'area', x: a.x, y: a.y, w: Math.round(Math.abs(dwx) / 5) * 5, h: Math.round(Math.abs(dwy) / 5) * 5 }; drawPlan(); return;
   }
@@ -1293,11 +1325,18 @@ function endPtr(e) {
   if (!gest) return;
   if (gest.pinch) { if (!ptrs.size) gest = null; return; }
   const p = loc(e), w = toW(p), f = curFloor();
+  if (gest.pan) { gest = null; return; }
   if (placing && !gest.moved) { place(w); gest = null; return; }
   if (draft) {
     const d = draft; draft = null;
     if (d.type === 'wall' && Math.hypot(d.x2 - d.x1, d.y2 - d.y1) >= 20) { snapUndo(); const wl = { id: uid(), x1: d.x1, y1: d.y1, x2: d.x2, y2: d.y2, openings: [], mark: null, c: Date.now() }; f.walls.push(wl); sel = { kind: 'wall', ref: wl }; }
     if (d.type === 'room' && d.w >= 50 && d.h >= 50) { snapUndo(); const r = addRoomAt({ x: d.x, y: d.y }, d.w, d.h); sel = { kind: 'room', ref: r }; }
+    if (d.type === 'wseg' && Math.abs(d.t1 - d.t0) >= 10) {
+      snapUndo(); const a = Math.max(0, Math.min(d.t0, d.t1)), b = Math.min(d.g.L, Math.max(d.t0, d.t1)), whole = a <= 5 && b >= d.g.L - 5;
+      const nw = d.nw, cur = nw.wall ? nw.wall.mark : nw.room.wallMarks[nw.wl], mk = { ...(cur || { h: null, note: '', c: Date.now() }), color: paintColor };
+      delete mk.from; delete mk.len; if (!whole) { mk.from = a; mk.len = b - a; }
+      if (nw.wall) { nw.wall.mark = mk; sel = { kind: 'wall', ref: nw.wall }; } else { nw.room.wallMarks[nw.wl] = mk; sel = { kind: 'roomwall', ref: nw.room, wl: nw.wl }; }
+    }
     if (d.type === 'area' && d.w >= 10 && d.h >= 10) { snapUndo(); const a = { id: uid(), x: d.x, y: d.y, w: d.w, h: d.h, color: paintColor, note: '', c: Date.now() }; f.areas.push(a); sel = { kind: 'area', ref: a }; }
     gest = null; changed(); renderPlanUI(); return;
   }
@@ -1314,6 +1353,10 @@ function endPtr(e) {
   gest = null;
 }
 cv.addEventListener('pointerup', endPtr); cv.addEventListener('pointercancel', endPtr);
+cv.addEventListener('contextmenu', e => e.preventDefault());
+let spaceDown = false;
+document.addEventListener('keydown', e => { if (e.code === 'Space' && stack.at(-1) === 'scrPlan' && !/INPUT|TEXTAREA/.test(document.activeElement?.tagName)) { spaceDown = true; cv.style.cursor = 'grab'; e.preventDefault(); } });
+document.addEventListener('keyup', e => { if (e.code === 'Space') { spaceDown = false; cv.style.cursor = ''; } });
 cv.addEventListener('wheel', e => {
   e.preventDefault(); if (!view) return;
   const p = loc(e);
@@ -1363,7 +1406,7 @@ function iconFor(key, c) {
   const ctx = c.getContext('2d'), col = colors(); ctx.clearRect(0, 0, 96, 96);
   const [kind, k] = key.split(':');
   if (kind === 'it') { const d = ITEM[k], s = 76 / Math.max(d.w, d.d); ctx.save(); ctx.translate(48 - d.w * s / 2, 48 - d.d * s / 2); ctx.scale(s, s); prepItemCtx(ctx, col, s); ctx.lineWidth = 2.2 / s; d.fn(ctx, d.w, d.d); ctx.restore(); }
-  else if (kind === 'mk') drawMark(ctx, { type: k, x: 0, y: 0, dir: 0, value: 28 }, { s: 1, ox: k === 'moist' ? 28 : 48, oy: k === 'photo' ? 66 : 48 }, col, k === 'photo' ? 'F' : k === 'moist' ? '' : '!', false, 16);
+  else if (kind === 'mk') drawMark(ctx, { type: k, x: 0, y: 0, dir: 0, value: 28 }, { s: 1, ox: k === 'moist' ? 28 : 48, oy: k === 'photo' ? 66 : 48 }, col, k === 'photo' ? 'F' : k === 'moist' ? '' : '!', false, 20, true);
   else {
     const o = { type: k, pos: 14, width: 68, flip: 0 }, v = { s: 1 };
     ctx.beginPath(); ctx.moveTo(6, 70); ctx.lineTo(90, 70); ctx.lineWidth = 8; ctx.strokeStyle = col.wall; ctx.stroke();
@@ -1443,6 +1486,13 @@ function bindColor(mk, onRemove, hDefault, L) {
   const nt = $('#iNote'); if (nt) nt.onchange = () => { mk.note = nt.value; changed(); };
   const rm = $('#iRemove'); if (rm) rm.onclick = () => { snapUndo(); onRemove(); changed(); showInspector(); };
 }
+function segLen(mk, L) { const [a, b] = segOf(mk, L); return b - a; }
+function bindSeg(mk, L) {
+  const fr = $('#iFrom'), to = $('#iTo'); if (!fr) return;
+  const set = () => { let a = parseM(fr.value), b = parseM(to.value); if (!(a >= 0)) a = 0; if (!(b > 0)) b = L; a = Math.min(a, L); b = Math.min(Math.max(b, a + 5), L); snapUndo(); if (a <= .5 && b >= L - .5) { delete mk.from; delete mk.len; } else { mk.from = a; mk.len = b - a; } changed(); showInspector(); };
+  fr.onchange = set; to.onchange = set;
+  $('#iWhole').onclick = () => { snapUndo(); delete mk.from; delete mk.len; changed(); showInspector(); };
+}
 function showInspector() {
   const el = $('#insp');
   if (!sel || stack.at(-1) !== 'scrPlan') { el.classList.add('hidden'); if (tool === 'paint') $('#palette').classList.remove('hidden'); return; }
@@ -1459,24 +1509,24 @@ function showInspector() {
     case 'roomwall': {
       const L = wallLen(r, sel.wl), mk = r.wallMarks[sel.wl];
       h = head(`Væg ${sel.wl} · ${esc(r.name)}`, mk ? `Nr. ${dl.map.get(r.id + ':' + sel.wl)}` : 'Tryk på en farve for at markere væggen') +
-        `<div class="fr"><label>Længde</label><input id="iLen" inputmode="decimal" value="${m(L)}"><span class="is">m</span></div>` +
-        (mk ? colorBlock(mk, null, true, true, r.h || DEF_H, L) : `<div class="fr">${PALETTE.map(c => `<button class="sw" data-new="${c}" style="background:${c}" aria-label="Farve"></button>`).join('')}</div>`);
+        `<div class="fr"><label>Længde</label><input id="iLen" inputmode="decimal" value="${m(L)}"><span class="is">m</span></div>` + (mk ? `<div class="fr"><label>Stykke</label><input id="iFrom" inputmode="decimal" value="${m(segOf(mk, L)[0])}"><span class="is">til</span><input id="iTo" inputmode="decimal" value="${m(segOf(mk, L)[1])}"><span class="is">m</span></div><div class="fr"><button class="ib" id="iWhole">Hele væggen</button><span class="is">Målt fra væggens start. Træk langs væggen med Farve for at markere et stykke.</span></div>` : '') +
+        (mk ? colorBlock(mk, null, true, true, r.h || DEF_H, segLen(mk, L)) : `<div class="fr">${PALETTE.map(c => `<button class="sw" data-new="${c}" style="background:${c}" aria-label="Farve"></button>`).join('')}</div>`);
       after = () => {
         $('#iLen').onchange = () => { const v = parseM($('#iLen').value); if (v >= 20) { snapUndo(); r[(sel.wl === 'A' || sel.wl === 'C') ? 'w' : 'l'] = v; clampOpenings(r); changed(); } showInspector(); };
         $$('#insp [data-new]').forEach(b => b.onclick = () => { snapUndo(); r.wallMarks[sel.wl] = { color: b.dataset.new, h: null, note: '', c: Date.now() }; changed(); showInspector(); });
-        if (mk) bindColor(mk, () => delete r.wallMarks[sel.wl], r.h || DEF_H, L);
+        if (mk) { bindColor(mk, () => delete r.wallMarks[sel.wl], r.h || DEF_H, segLen(mk, L)); bindSeg(mk, L); }
       };
       break;
     }
     case 'wall': {
       const L = wlen(r), mk = r.mark;
       h = head('Væg', mk ? `Nr. ${dl.map.get(r.id)}` : 'Træk i prikkerne for at flytte enderne', delBtn) +
-        `<div class="fr"><label>Længde</label><input id="iLen" inputmode="decimal" value="${m(L)}"><span class="is">m</span></div>` +
-        (mk ? colorBlock(mk, null, true, true, DEF_H, L) : `<div class="fr">${PALETTE.map(c => `<button class="sw" data-new="${c}" style="background:${c}" aria-label="Farve"></button>`).join('')}</div>`);
+        `<div class="fr"><label>Længde</label><input id="iLen" inputmode="decimal" value="${m(L)}"><span class="is">m</span></div>` + (mk ? `<div class="fr"><label>Stykke</label><input id="iFrom" inputmode="decimal" value="${m(segOf(mk, L)[0])}"><span class="is">til</span><input id="iTo" inputmode="decimal" value="${m(segOf(mk, L)[1])}"><span class="is">m</span></div><div class="fr"><button class="ib" id="iWhole">Hele væggen</button><span class="is">Målt fra væggens start. Træk langs væggen med Farve for at markere et stykke.</span></div>` : '') +
+        (mk ? colorBlock(mk, null, true, true, DEF_H, segLen(mk, L)) : `<div class="fr">${PALETTE.map(c => `<button class="sw" data-new="${c}" style="background:${c}" aria-label="Farve"></button>`).join('')}</div>`);
       after = () => {
         $('#iLen').onchange = () => { const v = parseM($('#iLen').value); if (v >= 10) { snapUndo(); const ux = (r.x2 - r.x1) / L, uy = (r.y2 - r.y1) / L; r.x2 = r.x1 + ux * v; r.y2 = r.y1 + uy * v; changed(); } showInspector(); };
         $$('#insp [data-new]').forEach(b => b.onclick = () => { snapUndo(); r.mark = { color: b.dataset.new, h: null, note: '', c: Date.now() }; changed(); showInspector(); });
-        if (mk) bindColor(mk, () => r.mark = null, DEF_H, L);
+        if (mk) { bindColor(mk, () => r.mark = null, DEF_H, segLen(mk, L)); bindSeg(mk, L); }
       };
       break;
     }
@@ -1767,7 +1817,13 @@ $('#btnPlanShare').onclick = sharePdf;
   try { const salt = await kvGet('salt'); showLock(salt ? 'unlock' : 'setup'); }
   catch (e) { document.body.innerHTML = '<p style="padding:40px;text-align:center">Appen kan ikke gemme data i denne browser (fx privat tilstand).</p>'; }
 })();
-if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
+// Automatisk opdatering: ny version hentes i baggrunden og tages i brug, når appen er låst (så intet arbejde afbrydes)
+var newVersion = false;
+if ('serviceWorker' in navigator) {
+  const hadCtrl = !!navigator.serviceWorker.controller;
+  navigator.serviceWorker.register('sw.js').then(reg => { document.addEventListener('visibilitychange', () => { if (!document.hidden) reg.update().catch(() => {}); }); }).catch(() => {});
+  navigator.serviceWorker.addEventListener('controllerchange', () => { if (!hadCtrl) return; newVersion = true; if (stack.at(-1) === 'scrLock') location.reload(); else toast('Ny version hentet – bruges næste gang appen låses'); });
+}
 </script>
 </body>
 </html>
