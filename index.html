@@ -1,8 +1,9 @@
 <!doctype html>
 <!--
   Plantegning – webapp til besigtigelser
-  Version 2.0.5 (16.12.2026)
+  Version 2.0.6 (16.12.2026)
   Ændringslog:
+  2.0.6  Fri hånd bliver pæn, når du slipper: næsten lige = lige, bue = rund bue, gulv glattes.
   2.0.5  Vægge tegnet i fri hånd er altid sorte (også mens de tegnes).
   2.0.4  Gulvmarkeringer viser kun farven, ingen nummer eller m² (det står i skadeslisten).
          Mindre cirkler for fugt, skader og fotos.
@@ -319,7 +320,7 @@ svg{display:block}
 <div class="toast" id="toast"></div>
 <script>
 'use strict';
-const VERSION = '2.0.5';
+const VERSION = '2.0.6';
 const WALL = 10;          // vægtykkelse (cm)
 const DEF_H = 250;        // standard rumhøjde (cm)
 const ICONS = {
@@ -1332,6 +1333,33 @@ function nearestWall(wx, wy, px = 30) {
 }
 // Hvilket markeret stykke ligger under fingeren?
 function tapKey(h, w) { const g = wallEnds(h.kind === 'wall' ? { wall: h.ref } : { room: h.ref, wl: h.wl }), t = segDist(w.x, w.y, g.a.x, g.a.y, g.b.x, g.b.y).t * g.L; return markAt(h.ref, h.kind, h.wl, t, g.L); }
+// Gør en frihåndsstreg pæn: næsten lige -> helt lige, bue -> jævn cirkelbue, ellers blødt udglattet
+function avgPts(pts, k, closed) { const n = pts.length; return pts.map((q, i) => { if (!closed && (i === 0 || i === n - 1)) return q; let sx = 0, sy = 0, c = 0; for (let j = -k; j <= k; j++) { let t = i + j; if (closed) t = (t + n) % n; else if (t < 0 || t >= n) continue; sx += pts[t][0]; sy += pts[t][1]; c++; } return [sx / c, sy / c]; }); }
+function chaikin(pts, it, closed) { for (let r = 0; r < it; r++) { const o = closed ? [] : [pts[0]], n = pts.length; for (let i = 0; i < (closed ? n : n - 1); i++) { const a = pts[i], b = pts[(i + 1) % n]; o.push([a[0] * .75 + b[0] * .25, a[1] * .75 + b[1] * .25], [a[0] * .25 + b[0] * .75, a[1] * .25 + b[1] * .75]); } if (!closed) o.push(pts.at(-1)); pts = o; } return pts; }
+function fitCircle(pts) {
+  let sxx = 0, sxy = 0, syy = 0, sx = 0, sy = 0, sz = 0, szx = 0, szy = 0, n = pts.length;
+  for (const [x, y] of pts) { const z = x * x + y * y; sxx += x * x; sxy += x * y; syy += y * y; sx += x; sy += y; sz += z; szx += z * x; szy += z * y; }
+  const A = [[sxx, sxy, sx], [sxy, syy, sy], [sx, sy, n]], B = [-szx, -szy, -sz];
+  const det = M => M[0][0] * (M[1][1] * M[2][2] - M[1][2] * M[2][1]) - M[0][1] * (M[1][0] * M[2][2] - M[1][2] * M[2][0]) + M[0][2] * (M[1][0] * M[2][1] - M[1][1] * M[2][0]);
+  const d = det(A); if (Math.abs(d) < 1e-9) return null;
+  const sol = [0, 1, 2].map(c => det(A.map((row, i) => row.map((v, j) => j === c ? B[i] : v))) / d);
+  const cx = -sol[0] / 2, cy = -sol[1] / 2, r = Math.sqrt(cx * cx + cy * cy - sol[2]); if (!isFinite(r)) return null;
+  let err = 0; for (const [x, y] of pts) err = Math.max(err, Math.abs(Math.hypot(x - cx, y - cy) - r)); return { cx, cy, r, err };
+}
+function tidyStroke(raw) {
+  let pts = avgPts(raw, 2, false), L = 0; for (let i = 1; i < pts.length; i++) L += Math.hypot(pts[i][0] - pts[i - 1][0], pts[i][1] - pts[i - 1][1]);
+  const a = pts[0], b = pts.at(-1); let dev = 0; for (const q of pts) dev = Math.max(dev, segDist(q[0], q[1], a[0], a[1], b[0], b[1]).d);
+  if (dev < Math.max(6, L * .07)) return [a, b];                              // lige streg
+  const c = fitCircle(pts);
+  if (c && c.r < L * 4 && c.err < Math.max(5, c.r * .12)) {                    // pæn bue
+    const ang = q => Math.atan2(q[1] - c.cy, q[0] - c.cx), a0 = ang(a); let sw = 0;
+    for (let i = 1; i < pts.length; i++) { let d = ang(pts[i]) - ang(pts[i - 1]); if (d > Math.PI) d -= 2 * Math.PI; if (d < -Math.PI) d += 2 * Math.PI; sw += d; }
+    const n = Math.max(6, Math.min(48, Math.ceil(Math.abs(sw) * c.r / 15))), out = [];
+    for (let i = 0; i <= n; i++) { const t = a0 + sw * i / n; out.push([c.cx + c.r * Math.cos(t), c.cy + c.r * Math.sin(t)]); }
+    out[0] = a; out[n] = b; return out;
+  }
+  return rdp(chaikin(rdp(pts, 3), 3, false), 1.5);                              // fri form, udglattet
+}
 // Forenkler en frihåndsstreg til få punkter (Ramer–Douglas–Peucker), tolerance i cm
 function rdp(pts, tol) {
   if (pts.length < 3) return pts.slice(); const [ax, ay] = pts[0], [bx, by] = pts.at(-1); let md = 0, mi = 0;
@@ -1436,12 +1464,12 @@ function endPtr(e) {
     }
     if (d.type === 'fwall' && d.pts.length >= 2) {
       const last = d.pts.at(-1), e = snapPt(last[0], last[1]); d.pts[d.pts.length - 1] = [e.x, e.y];
-      const pts = rdp(d.pts, 4), g = pts.length > 2 ? uid() : null; let tot = 0; for (let i = 1; i < pts.length; i++) tot += Math.hypot(pts[i][0] - pts[i - 1][0], pts[i][1] - pts[i - 1][1]);
+      const pts = tidyStroke(d.pts), g = pts.length > 2 ? uid() : null; if (pts.length === 2) { const q = snapAngle(pts[0][0], pts[0][1], { x: pts[1][0], y: pts[1][1] }); pts[1] = [q.x, q.y]; } let tot = 0; for (let i = 1; i < pts.length; i++) tot += Math.hypot(pts[i][0] - pts[i - 1][0], pts[i][1] - pts[i - 1][1]);
       if (tot >= 20) { snapUndo(); let first = null; for (let i = 1; i < pts.length; i++) { const wl = { id: uid(), x1: Math.round(pts[i - 1][0]), y1: Math.round(pts[i - 1][1]), x2: Math.round(pts[i][0]), y2: Math.round(pts[i][1]), openings: [], marks: {}, c: Date.now() }; if (g) wl.grp = g; f.walls.push(wl); first = first || wl; } sel = null; tool = 'select'; }
     }
     if (d.type === 'free' && d.pts.length >= 3) {
       // forenkl stregen (min. 5 cm mellem punkter) og gem punkterne relativt til hjørnet
-      const pts = [d.pts[0]]; for (const q of d.pts) { const l = pts.at(-1); if (Math.hypot(q[0] - l[0], q[1] - l[1]) >= 5) pts.push(q); }
+      const pts = chaikin(rdp(avgPts(d.pts, 1, true), 2), 2, true);
       const xs = pts.map(q => q[0]), ys = pts.map(q => q[1]), x0 = Math.min(...xs), y0 = Math.min(...ys);
       const a = { id: uid(), x: Math.round(x0), y: Math.round(y0), w: Math.round(Math.max(...xs) - x0), h: Math.round(Math.max(...ys) - y0), pts: pts.map(([px, py]) => [Math.round(px - x0), Math.round(py - y0)]), color: paintColor, note: '', c: Date.now() };
       if (pts.length >= 3 && areaM2(a) >= 100) { snapUndo(); f.areas.push(a); sel = { kind: 'area', ref: a }; }
