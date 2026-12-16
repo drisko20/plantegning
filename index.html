@@ -1,8 +1,18 @@
 <!doctype html>
 <!--
   Plantegning – webapp til besigtigelser
-  Version 2.0.6 (16.12.2026)
+  Version 2.2.0 (16.12.2026)
   Ændringslog:
+  2.2.0  Vægmateriale: vælg eller skriv selv (gips, beton …) – vises på tegningen og i skadeslisten.
+         Målebånd (Indsæt → Mål): træk mellem to punkter og se afstanden.
+         Backup-påmindelse efter 14 dage, og appen beder telefonen om at beholde data.
+         Vægge i fri hånd er altid sorte (kan ikke farves).
+         Indstillinger: version med småt + fejllog, der kun gemmes på enheden og kan kopieres.
+         Ved en fejl vises en kort besked og en rød prik på tandhjulet.
+  2.1.1  Sag: kun adresse (sagen hedder det samme som adressen).
+         Koden går videre af sig selv, når alle cifre er tastet.
+  2.1.0  Opmål rum med tale: appen spørger trin for trin (navn, mål, døre, vinduer,
+         hvad står langs hver væg) og tegner rummet med køkkenelementer imens.
   2.0.6  Fri hånd bliver pæn, når du slipper: næsten lige = lige, bue = rund bue, gulv glattes.
   2.0.5  Vægge tegnet i fri hånd er altid sorte (også mens de tegnes).
   2.0.4  Gulvmarkeringer viser kun farven, ingen nummer eller m² (det står i skadeslisten).
@@ -106,6 +116,8 @@ svg{display:block}
 .subt{color:var(--dim);margin:0 4px 6px;font-size:15px}
 .group-h{font-size:13px;color:var(--dim);text-transform:uppercase;margin:22px 16px 7px;font-weight:500}
 .group-f{font-size:13px;color:var(--dim);margin:7px 16px 0}
+#btnSettings{position:relative}#btnSettings.dot::after{content:"";position:absolute;top:6px;right:6px;width:10px;height:10px;border-radius:50%;background:#ff3b30;box-shadow:0 0 0 2px #fff}
+.vers{font-size:11px;color:var(--dim);opacity:.6;text-align:center;margin:22px 0 4px}
 .group{background:var(--cell);border-radius:22px;overflow:hidden}
 .row{min-height:48px;display:flex;align-items:center;gap:12px;padding:0 16px;position:relative;width:100%;text-align:left}
 .row+.row::before{content:"";position:absolute;top:0;left:16px;right:0;border-top:.5px solid var(--sep)}
@@ -320,7 +332,20 @@ svg{display:block}
 <div class="toast" id="toast"></div>
 <script>
 'use strict';
-const VERSION = '2.0.6';
+const VERSION = '2.2.0';
+/* Fejllog: gemmes KUN lokalt (localStorage), sendes aldrig. Kun fejltekst + linje, ingen sagsdata. */
+const ERRK = 'plantegning.errlog';
+function errLog() { try { return JSON.parse(localStorage.getItem(ERRK) || '[]'); } catch { return []; } }
+function logErr(msg, where) {
+  try { const l = errLog(); l.push({ t: new Date().toISOString(), v: VERSION, m: String(msg || 'Ukendt fejl').slice(0, 300), w: String(where || '').replace(/^.*\//, '').slice(0, 80) });
+    localStorage.setItem(ERRK, JSON.stringify(l.slice(-40))); localStorage.setItem(ERRK + '.new', '1'); } catch {}
+  errDot();
+  const now = Date.now(); if (now - (logErr.last || 0) > 8000) { logErr.last = now; setTimeout(() => { try { toast('Der skete en fejl. Den er gemt i fejlloggen under tandhjulet.'); } catch {} }, 50); }
+}
+function errDot() { document.getElementById('btnSettings')?.classList.toggle('dot', localStorage.getItem(ERRK + '.new') === '1'); }
+window.addEventListener('error', e => logErr(e.message, e.filename ? e.filename + ':' + e.lineno + ':' + e.colno : ''));
+setTimeout(errDot, 0);
+window.addEventListener('unhandledrejection', e => logErr('Promise: ' + (e.reason?.message || e.reason), (e.reason?.stack || '').split('\n')[1]?.trim()));
 const WALL = 10;          // vægtykkelse (cm)
 const DEF_H = 250;        // standard rumhøjde (cm)
 const ICONS = {
@@ -474,10 +499,14 @@ function renderKeys() {
 function renderDots() { const n = Math.max(6, pin.length); $('#lockDots').innerHTML = Array.from({ length: n }, (_, i) => `<i class="${i < pin.length ? 'f' : ''}"></i>`).join(''); }
 function key(k) {
   if (k === 'del') pin = pin.slice(0, -1);
-  else if (k === 'ok') return submitPin();
+  else if (k === 'ok') { if (busyPin || !pin) return; return submitPin(); }
   else if (pin.length < 16) pin += k;
   $('#lockMsg').textContent = ''; renderDots();
+  if (k === 'del' || k === 'ok' || busyPin) return;
+  const want = lockMode === 'unlock' ? +(localStorage.getItem('plantegning.pinlen') || 0) : pinFirst ? pinFirst.length : 0;
+  if (want && pin.length === want) { busyPin = true; setTimeout(() => submitPin().finally(() => busyPin = false), 120); }
 }
+let busyPin = false;
 document.addEventListener('keydown', e => {
   if (stack.at(-1) !== 'scrLock') return;
   if (/^\d$/.test(e.key)) key(e.key); else if (e.key === 'Backspace') key('del'); else if (e.key === 'Enter') key('ok');
@@ -496,14 +525,14 @@ async function submitPin() {
     if (pin !== pinFirst) { $('#lockMsg').textContent = 'Koderne var ikke ens – prøv igen'; pinFirst = ''; pin = ''; $('#lockTitle').textContent = 'Vælg en kode'; renderDots(); return; }
     const done = busy(lockMode === 'change' ? 'Skifter kode…' : 'Opretter lås…');
     try { await (lockMode === 'change' ? changePin(pin) : setupPin(pin)); } catch (e) { console.error(e); done(); $('#lockMsg').textContent = 'Noget gik galt'; return; }
-    done(); pin = ''; afterUnlock(); return;
+    done(); localStorage.setItem('plantegning.pinlen', String(pin.length)); pin = ''; afterUnlock(); return;
   }
   const ls = lockState();
   if (Date.now() < ls.until) { $('#lockMsg').textContent = `Vent ${Math.ceil((ls.until - Date.now()) / 1000)} sek.`; return; }
   const done = busy('Låser op…');
   const ok = await unlock(pin).catch(() => false);
   done();
-  if (ok) { setLockState({ n: 0, until: 0 }); pin = ''; afterUnlock(); return; }
+  if (ok) { setLockState({ n: 0, until: 0 }); localStorage.setItem('plantegning.pinlen', String(pin.length)); pin = ''; afterUnlock(); return; }
   ls.n++; if (ls.n >= 5) ls.until = Date.now() + 60000 * 2 ** (ls.n - 5);
   setLockState(ls); pin = ''; renderDots();
   $('#lockMsg').textContent = ls.n >= 5 ? `Forkert kode. Låst i ${Math.round((ls.until - Date.now()) / 60000)} min.` : 'Forkert kode';
@@ -544,7 +573,7 @@ document.addEventListener('visibilitychange', () => {
   if (document.hidden) { hiddenAt = Date.now(); saveNow(); }
   else if (KEY && hiddenAt && Date.now() - hiddenAt > 5 * 60000) lockNow();
 });
-function afterUnlock() { showOnly('scrList'); renderList(); }
+function afterUnlock() { showOnly('scrList'); renderList(); try { navigator.storage?.persist?.().catch(() => {}); } catch (e) {} }   // bed om at data ikke må ryddes automatisk
 
 /* Flyt sager fra version 1 (ukrypteret) ind i den krypterede lagring og slet de gamle */
 async function migrateV1() {
@@ -588,10 +617,14 @@ function renderList() {
     $('#eNew').onclick = newSag; $('#eImp').onclick = () => $('#fileImport').click(); return;
   }
   const list = [...sager].sort((a, b) => b.updated - a.updated);
-  el.innerHTML = '<div class="group">' + list.map(s => `<button class="row tall tap" data-id="${s.id}"><div class="grow">
-      <div class="t">${esc(s.name)}</div><div class="s">${esc(s.address || 'Ingen adresse')} · ${dateDk(s.date)}</div>
+  // påmindelse om backup efter 14 dage
+  const last = +(localStorage.getItem('plantegning.lastBackup') || 0), snooze = +(localStorage.getItem('plantegning.bkSnooze') || 0), days = last ? Math.floor((Date.now() - last) / 864e5) : null;
+  const remind = (days === null || days >= 14) && Date.now() > snooze;
+  el.innerHTML = (remind ? `<div class="group" style="margin-bottom:14px"><button class="row tall tap" id="bkNow"><span class="ibox" style="background:#ff9500">${ico('FILE')}</span><span class="grow"><span class="t" style="display:block">Tag en backup</span><span class="s" style="display:block">${days === null ? 'Du har ikke taget backup endnu.' : `Sidste backup for ${days} dage siden.`} Alt ligger kun på denne enhed – gem en låst fil fx i iCloud Drive.</span></span></button><button class="row tap link" id="bkLater">Påmind mig om 3 dage</button></div>` : '') + '<div class="group">' + list.map(s => `<button class="row tall tap" data-id="${s.id}"><div class="grow">
+      <div class="t">${esc(s.name)}</div><div class="s">${s.address && s.address !== s.name ? esc(s.address) + ' · ' : ''}${dateDk(s.date)}</div>
       <div class="s">${s.info?.claim ? 'Skadesnr. ' + esc(s.info.claim) + ' · ' : ''}${s.floors.length} etage${s.floors.length > 1 ? 'r' : ''} · ${m2v(sagArea(s))} m²</div></div>${ico('CHEV')}</button>`).join('') + '</div>';
   el.querySelectorAll('[data-id]').forEach(b => b.onclick = () => { sag = sager.find(s => s.id === b.dataset.id); floorIdx = 0; renderSag(); push('scrSag'); });
+  if (remind) { $('#bkNow').onclick = () => exportLocked(sager, 'plantegning-backup'); $('#bkLater').onclick = () => { localStorage.setItem('plantegning.bkSnooze', String(Date.now() + 3 * 864e5)); renderList(); }; }
 }
 $('#btnNew').onclick = () => {
   openSheet(`${sheetHead('Tilføj')}<div class="sh-body"><div class="group">
@@ -625,6 +658,10 @@ $('#btnSettings').onclick = () => {
     <div class="group"><button class="row tap link" id="sLock">${ico('LOCK')}Lås nu</button><button class="row tap link" id="sPin">${ico('EDIT')}Skift kode</button>
       <button class="row tap link" id="sBackup">${ico('FILE')}Gem låst backup af alle sager…</button></div>
     <div class="group-f">Alle sager og fotos er krypteret på enheden med din kode. Appen sender ingen data nogen steder hen. iPhone kan slette webapp-data ved pladsmangel, så gem en låst backup i iCloud Drive en gang imellem.</div>
+    <div class="group-h">Hjælp</div>
+    <div class="group"><button class="row tap link" id="sErr">${ico('FILE')}Fejllog (${errLog().length})</button></div>
+    <div class="group-f">Fejlloggen gemmes kun på denne enhed og sendes ingen steder hen, medmindre du selv kopierer den.</div>
+    <div class="vers">Plantegning v${VERSION}</div>
   </div>`, () => {
     const lo = parseNum($('#setLow')?.value), hi = parseNum($('#setHigh')?.value);
     if (lo > 0 && hi >= lo) { settings.lowMax = lo; settings.highMin = hi; save(); }
@@ -633,7 +670,22 @@ $('#btnSettings').onclick = () => {
   $('#sLock').onclick = () => { closeSheet(); saveNow().then(lockNow); };
   $('#sPin').onclick = () => { closeSheet(); showLock('change'); $('#lockSub').textContent = 'Vælg en ny kode på mindst 6 cifre'; };
   $('#sBackup').onclick = () => { closeSheet(); setTimeout(() => exportLocked(sager, 'plantegning-backup'), 350); };
+  $('#sErr').onclick = () => { closeSheet(); localStorage.removeItem(ERRK + '.new'); errDot(); setTimeout(openErrLog, 350); };
 };
+function errText() {
+  const l = errLog();
+  return `Plantegning v${VERSION} · ${navigator.userAgent}\n` + (l.length ? l.map(e => `${e.t.slice(0, 16).replace('T', ' ')} v${e.v}: ${e.m}${e.w ? ' (' + e.w + ')' : ''}`).join('\n') : 'Ingen fejl registreret.');
+}
+function openErrLog() {
+  openSheet(`${sheetHead('Fejllog')}<div class="sh-body">
+    <textarea id="errTxt" readonly style="width:100%;height:240px;font:12px/1.4 ui-monospace,Menlo,monospace;border-radius:12px;padding:10px;border:0;background:var(--fill);color:var(--text)">${esc(errText())}</textarea>
+    <div class="btns" style="margin-top:12px"><button class="btn" id="errCopy">${ico('COPY')}Kopiér</button><button class="btn gray" id="errClear">Ryd</button></div>
+    <div class="group-f">Kopiér teksten og indsæt den i en besked til mig. Den indeholder kun fejlbeskeder og versionsnummer, ingen sager, adresser eller fotos.</div>
+  </div>`);
+  bindSheetX();
+  $('#errCopy').onclick = async () => { const t = errText(); try { await navigator.clipboard.writeText(t); toast('Fejlloggen er kopieret'); } catch { const a = $('#errTxt'); a.focus(); a.select(); document.execCommand('copy'); toast('Fejlloggen er kopieret'); } };
+  $('#errClear').onclick = () => { localStorage.removeItem(ERRK); $('#errTxt').value = errText(); toast('Fejlloggen er ryddet'); };
+}
 
 /* ================= En sag ================= */
 const INFO = [['claim', 'Skadesnr.', 'Fx VS-2026-1044'], ['insurer', 'Forsikring', 'Selskab'], ['damageDate', 'Skadedato', 'Fx 12.12.2026'], ['cause', 'Årsag', 'Fx utæt rør'], ['contact', 'Kontakt', 'Navn og telefon']];
@@ -643,13 +695,11 @@ function renderSag() {
   const fl = sag.floors;
   c.innerHTML = `
     <div class="large" style="font-size:30px">${esc(sag.name)}</div>
-    <div class="subt">${esc(sag.address || '')}${sag.address ? ' · ' : ''}${dateDk(sag.date)}</div>
+    <div class="subt">${sag.address && sag.address !== sag.name ? esc(sag.address) + ' · ' : ''}${dateDk(sag.date)}</div>
     <div class="btns" style="margin-top:12px"><button class="btn" id="openPlan">${ico('PLAN')}Tegning</button><button class="btn gray" id="sharePdf">${ico('SHARE')}Del PDF</button></div>
     <div class="group-h">Sag</div>
     <div class="group">
-      <div class="row"><label>Navn</label><input id="sName" value="${esc(sag.name)}"></div>
-      <div class="row"><label>Adresse</label><input id="sAddr" value="${esc(sag.address)}" placeholder="Tilføj adresse"></div>
-      ${INFO.map(([k, l, ph]) => `<div class="row"><label>${l}</label><input data-info="${k}" value="${esc(sag.info?.[k])}" placeholder="${ph}"></div>`).join('')}
+      <div class="row"><label>Adresse</label><input id="sAddr" value="${esc(sag.address)}" placeholder="Tilføj adresse" autocomplete="off"></div>
     </div>
     <div class="group-h">Etager</div>
     <div class="group">
@@ -661,6 +711,7 @@ function renderSag() {
       ${f.rooms.map(r => `<button class="row tall tap" data-room="${r.id}" data-fi="${i}">
         ${r.photos?.[0] ? `<img class="thumb" data-photo="${r.photos[0]}" alt="">` : `<span class="thumb" style="display:grid;place-items:center;color:var(--dim)">${ico('ROOM')}</span>`}
         <span class="grow"><span class="t" style="display:block">${esc(r.name)}</span><span class="s" style="display:block">${m(r.w)} × ${m(r.l)} m · ${m2v(r.w * r.l)} m² · højde ${m(r.h || DEF_H)} m</span></span>${ico('CHEV')}</button>`).join('')}
+      <button class="row tap link" data-measure="${i}">${ico('MIC')}Opmål rum med tale (guidet)</button>
       <button class="row tap link" data-speak="${i}">${ico('MIC')}Indtal rum</button>
       <button class="row tap link" data-addroom="${i}">${ico('ROOM')}Tilføj rum med mål</button>
     </div>`).join('')}
@@ -670,14 +721,14 @@ function renderSag() {
     <div class="group"><button class="row tap link" id="exportSag">${ico('LOCK')}Send sagen som låst fil (til PC/iPhone)…</button></div>
     <div class="group" style="margin-top:24px"><button class="row tap danger" id="delSag">Slet sag</button></div>`;
   c.querySelectorAll('img[data-photo]').forEach(async i => i.src = await photoUrl(i.dataset.photo));
-  $('#sName').onchange = e => { sag.name = e.target.value.trim() || sag.name; touch(); c.querySelector('.large').textContent = sag.name; };
-  $('#sAddr').onchange = e => { sag.address = e.target.value.trim(); touch(); };
-  c.querySelectorAll('[data-info]').forEach(i => i.onchange = () => { sag.info[i.dataset.info] = i.value.trim(); touch(); });
+  // sagen hedder det samme som adressen
+  $('#sAddr').onchange = e => { sag.address = e.target.value.trim(); if (sag.address) sag.name = sag.address; touch(); renderSag(); };
   $('#sNote').onchange = e => { sag.note = e.target.value; touch(); };
   c.querySelectorAll('input').forEach(i => i.addEventListener('keydown', e => { if (e.key === 'Enter') i.blur(); }));
   c.querySelectorAll('[data-floor]').forEach(b => b.onclick = () => editFloor(+b.dataset.floor));
   c.querySelectorAll('[data-room]').forEach(b => b.onclick = () => { floorIdx = +b.dataset.fi; room = curFloor().rooms.find(r => r.id === b.dataset.room); renderRoom(); push('scrRoom'); });
   c.querySelectorAll('[data-speak]').forEach(b => b.onclick = () => { floorIdx = +b.dataset.speak; speakRoom(); });
+  c.querySelectorAll('[data-measure]').forEach(b => b.onclick = () => { floorIdx = +b.dataset.measure; openMeasure(false); });
   c.querySelectorAll('[data-addroom]').forEach(b => b.onclick = () => { floorIdx = +b.dataset.addroom; room = addRoomAt(nextSpot()); renderRoom(); push('scrRoom'); setTimeout(() => { const i = $('#rName'); i?.focus(); i?.select(); }, 420); });
   $('#addFloor').onclick = () => editFloor(-1);
   $('#openPlan').onclick = () => openPlan();
@@ -860,8 +911,10 @@ async function exportLocked(list, name) {
       const fname = (name.replace(/[^\wæøåÆØÅ -]/g, '').trim() || 'plantegning') + '.plantegning';
       const file = new File([out], fname, { type: 'application/octet-stream' });
       done();
-      if (navigator.canShare && navigator.canShare({ files: [file] })) await navigator.share({ files: [file] }).catch(() => {});
+      let saved = true;
+      if (navigator.canShare && navigator.canShare({ files: [file] })) await navigator.share({ files: [file] }).catch(() => { saved = false; });
       else { const a = document.createElement('a'); a.href = URL.createObjectURL(file); a.download = fname; a.click(); }
+      if (saved && list.length === sager.length) { localStorage.setItem('plantegning.lastBackup', String(Date.now())); if (stack.at(-1) === 'scrList') renderList(); }
     } catch (e) { console.error(e); done(); toast('Kunne ikke lave filen'); }
   };
 }
@@ -1075,12 +1128,23 @@ function drawRoom(ctx, r, v, col, opt = {}) {
     ctx.fillStyle = col.dim; ctx.font = `${nfs * .85}px ${FONT}`; ctx.fillText(m2v(r.w * r.l) + ' m²', c.x, c.y + nfs * .65, f.w * v.s - 8);
   }
 }
+function drawDim(ctx, w, v, col, sel) {
+  const S = (x, y) => ({ x: x * v.s + v.ox, y: y * v.s + v.oy }), a = S(w.x1, w.y1), b = S(w.x2, w.y2), L = wlen(w) || 1, ux = (b.x - a.x) / Math.hypot(b.x - a.x, b.y - a.y || 1e-9), uy = (b.y - a.y) / Math.hypot(b.x - a.x, b.y - a.y || 1e-9);
+  const c = sel ? col.sel : '#3a3a3c'; ctx.strokeStyle = c; ctx.lineWidth = 1.6; ctx.beginPath(); ctx.moveTo(a.x, a.y); ctx.lineTo(b.x, b.y);
+  for (const p of [a, b]) { ctx.moveTo(p.x - uy * 7, p.y + ux * 7); ctx.lineTo(p.x + uy * 7, p.y - ux * 7); } ctx.stroke();
+  for (const [p, d] of [[a, 1], [b, -1]]) { ctx.beginPath(); ctx.moveTo(p.x, p.y); ctx.lineTo(p.x + (ux * 9 - uy * 4) * d, p.y + (uy * 9 + ux * 4) * d); ctx.lineTo(p.x + (ux * 9 + uy * 4) * d, p.y + (uy * 9 - ux * 4) * d); ctx.closePath(); ctx.fillStyle = c; ctx.fill(); }
+  const t = m(L) + ' m'; ctx.font = `600 12px ${FONT}`; const tw = ctx.measureText(t).width + 12, mx = (a.x + b.x) / 2, my = (a.y + b.y) / 2;
+  ctx.fillStyle = '#fff'; RR(ctx, mx - tw / 2, my - 10, tw, 20, 10); ctx.fill(); ctx.strokeStyle = c; ctx.lineWidth = 1.2; ctx.stroke(); ctx.fillStyle = c; ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.fillText(t, mx, my + .5);
+  if (LBL) LBL.push({ x: mx - tw / 2, y: my - 10, w: tw, h: 20 });
+  if (sel) for (const p of [a, b]) { ctx.beginPath(); ctx.arc(p.x, p.y, 8, 0, 7); ctx.fillStyle = '#fff'; ctx.fill(); ctx.lineWidth = 3; ctx.strokeStyle = col.sel; ctx.stroke(); }
+}
 function drawWall(ctx, w, v, col, opt = {}) {
+  if (w.dim) return drawDim(ctx, w, v, col, opt.selected);
   const S = (x, y) => ({ x: x * v.s + v.ox, y: y * v.s + v.oy });
   const a = S(w.x1, w.y1), b = S(w.x2, w.y2), lw = Math.max(2.5, WALL * v.s);
   ctx.beginPath(); ctx.moveTo(a.x, a.y); ctx.lineTo(b.x, b.y); ctx.lineCap = 'square'; ctx.lineWidth = lw; const wm = opt.master ? [] : Object.values(fwMarks(w)), whole = opt.master ? Object.values(fwMarks(opt.master))[0] : wm.find(k => !isPart(k, wlen(w)));
   if (w.grp) { ctx.lineCap = 'round'; ctx.lineJoin = 'round'; }
-  ctx.strokeStyle = opt.selected && !w.grp ? col.sel : (whole ? whole.color : col.wall); ctx.stroke();
+  ctx.strokeStyle = w.grp ? col.wall : opt.selected ? col.sel : (whole ? whole.color : col.wall); ctx.stroke();
   if (w.grp && opt.selected) { ctx.lineWidth = 2; ctx.strokeStyle = col.sel; ctx.stroke(); }   // buet væg forbliver sort; valgt = tynd blå streg
   ctx.lineCap = 'butt';
   const L = wlen(w) || 1, ux = (w.x2 - w.x1) / L, uy = (w.y2 - w.y1) / L, nx = -uy, ny = ux;
@@ -1143,8 +1207,8 @@ function damageList(s) {
   const out = [], photos = [];
   s.floors.forEach((f, fi) => {
     for (const a of f.areas) { const ac = areaCenter(a), r = roomAtPoint(f, ac.x, ac.y), A = areaM2(a); out.push({ c: a.c, fi, f, kind: 'area', ref: a, key: a.id, color: a.color, room: r?.name || '', desc: (s.legend[a.color] || 'Markering') + ' på gulv', size: m2v(A) + ' m²', area: A, surf: 'gulv', note: a.note }); }
-    for (const r of f.rooms) for (const [wl, mk] of Object.entries(r.wallMarks || {})) { const [s0, s1] = segOf(mk, wallLen(r, wl[0])), L = s1 - s0, hh = mk.h || r.h || DEF_H; out.push({ c: mk.c, fi, f, kind: 'roomwall', ref: r, wl: wl[0], mk: wl, key: r.id + ':' + wl, color: mk.color, room: r.name, desc: (s.legend[mk.color] || 'Markering') + ' i væg ' + wl[0], size: `${m(L)} × ${m(hh)} m = ${m2v(L * hh)} m²`, area: L * hh, surf: 'væg', note: mk.note }); }
-    for (const w of f.walls) if (!w.grp || grpMaster(f, w) === w) for (const [k, mk] of Object.entries(fwMarks(w))) { const [s0, s1] = w.grp ? [0, grpLen(f, w)] : segOf(mk, wlen(w)), L = s1 - s0, hh = mk.h || DEF_H, r = roomAtPoint(f, (w.x1 + w.x2) / 2, (w.y1 + w.y2) / 2); out.push({ c: mk.c, fi, f, kind: 'wall', ref: w, mk: k, key: w.id + ':' + k, color: mk.color, room: r?.name || '', desc: (s.legend[mk.color] || 'Markering') + ' på væg', size: `${m(L)} × ${m(hh)} m = ${m2v(L * hh)} m²`, area: L * hh, surf: 'væg', note: mk.note }); }
+    for (const r of f.rooms) for (const [wl, mk] of Object.entries(r.wallMarks || {})) { const [s0, s1] = segOf(mk, wallLen(r, wl[0])), L = s1 - s0, hh = mk.h || r.h || DEF_H; out.push({ c: mk.c, fi, f, kind: 'roomwall', ref: r, wl: wl[0], mk: wl, key: r.id + ':' + wl, color: mk.color, room: r.name, desc: (s.legend[mk.color] || 'Markering') + ' i væg ' + wl[0] + (r.mat?.[wl[0]] ? ` (${r.mat[wl[0]].toLowerCase()})` : ''), size: `${m(L)} × ${m(hh)} m = ${m2v(L * hh)} m²`, area: L * hh, surf: 'væg', note: mk.note }); }
+    for (const w of f.walls) if (!w.dim && !w.grp) for (const [k, mk] of Object.entries(fwMarks(w))) { const [s0, s1] = w.grp ? [0, grpLen(f, w)] : segOf(mk, wlen(w)), L = s1 - s0, hh = mk.h || DEF_H, r = roomAtPoint(f, (w.x1 + w.x2) / 2, (w.y1 + w.y2) / 2); out.push({ c: mk.c, fi, f, kind: 'wall', ref: w, mk: k, key: w.id + ':' + k, color: mk.color, room: r?.name || '', desc: (s.legend[mk.color] || 'Markering') + ' på væg' + (w.mat ? ` (${w.mat.toLowerCase()})` : ''), size: `${m(L)} × ${m(hh)} m = ${m2v(L * hh)} m²`, area: L * hh, surf: 'væg', note: mk.note }); }
     for (const k of f.marks) { const r = roomAtPoint(f, k.x, k.y); if (k.type === 'photo') photos.push({ c: k.c, fi, f, ref: k, key: k.id, room: r?.name || '' }); else out.push({ c: k.c, fi, f, kind: 'mark', ref: k, key: k.id, color: k.type === 'moist' ? moistColor(k.value) : MARKS[k.type][1], room: r?.name || '', desc: MARKS[k.type][0] + (k.type === 'moist' ? '' : ''), size: k.type === 'moist' ? String(k.value).replace('.', ',') + ' %' : '', note: k.note }); }
   });
   // Farvede vægge og gulvflader får ikke nummer (de står kun med farve i listen, sidst)
@@ -1164,6 +1228,14 @@ function drawFloor(ctx, f, v, col, opt = {}) {
   for (const r of f.rooms) { const ft = foot(r), nfs = Math.max(9, Math.min(opt.nameFs || 15, Math.min(ft.w, ft.h) * v.s / 5)), bw = Math.min(ft.w * v.s - 8, r.name.length * nfs * .62 + 8), bh = nfs * 2.6; LBL.push({ x: (ft.x + ft.w / 2) * v.s + v.ox - bw / 2, y: (ft.y + ft.h / 2) * v.s + v.oy - bh / 2, w: bw, h: bh }); }
   for (const r of f.rooms) drawRoom(ctx, r, v, col, { layer: 'top', fs: opt.fs, nameFs: opt.nameFs, selected: sel.ref === r && sel.kind === 'room', selWall: sel.ref === r && sel.kind === 'roomwall' ? sel.wl : null });
   for (const w of f.walls) { const ms = w.grp ? grpMaster(f, w) : null; drawWall(ctx, w, v, col, { selected: sel.ref === w || (!!w.grp && sel.kind === 'wall' && sel.ref?.grp === w.grp), fs: opt.fs, master: ms }); }
+  // vægmateriale skrives langs væggen (inde i rummet / ved siden af væggen)
+  { const fsz = (opt.fs || 12) * .9; ctx.font = `italic 500 ${fsz}px ${FONT}`; ctx.fillStyle = '#8e8e93'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+    for (const r of f.rooms) for (const [wl, t] of Object.entries(r.mat || {})) { if (!t) continue; const g = wallGeom(r, wl), at = (q, o2) => { const p = rp(r, g.s[0] + g.u[0] * g.L * q + g.out[0] * o2, g.s[1] + g.u[1] * g.L * q + g.out[1] * o2); return { x: p.x * v.s + v.ox, y: p.y * v.s + v.oy }; };
+      const e1 = at(0, 0), e2 = at(1, 0); let ang = Math.atan2(e2.y - e1.y, e2.x - e1.x); if (ang > Math.PI / 2 + .01) ang -= Math.PI; if (ang < -Math.PI / 2 + .01) ang += Math.PI;
+      const o1 = -fsz * 2.4 / v.s, o2 = -fsz * 3.6 / v.s; placeLbl(ctx, [at(.5, o1), at(.3, o1), at(.7, o1), at(.5, o2), at(.3, o2), at(.7, o2)], ang, t, fsz); }
+    for (const w of f.walls) if (w.mat && !w.dim && (!w.grp || grpMaster(f, w) === w)) { const g = w.grp ? grpWalls(f, w.grp) : [w], mid = g[Math.floor(g.length / 2)], L = wlen(mid) || 1, nx = -(mid.y2 - mid.y1) / L, ny = (mid.x2 - mid.x1) / L, cx = (mid.x1 + mid.x2) / 2, cy = (mid.y1 + mid.y2) / 2;
+      let ang = w.grp ? 0 : Math.atan2(mid.y2 - mid.y1, mid.x2 - mid.x1); if (ang > Math.PI / 2 + .01) ang -= Math.PI; if (ang < -Math.PI / 2 + .01) ang += Math.PI;
+      placeLbl(ctx, [1, -1, 2.2, -2.2, 3.2, -3.2].map(k => ({ x: (cx + nx * (WALL + fsz * 1.3 / v.s) * k) * v.s + v.ox, y: (cy + ny * (WALL + fsz * 1.3 / v.s) * k) * v.s + v.oy })), ang, w.mat, fsz); } }
   // samlet længde på buede vægge
   { const done = new Set(), fsz = opt.fs || 12; ctx.font = `500 ${fsz}px ${FONT}`; ctx.fillStyle = col.dim; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
     for (const w of f.walls) if (w.grp && !done.has(w.grp)) { done.add(w.grp); const g = grpWalls(f, w.grp), mid = g[Math.floor(g.length / 2)], L = wlen(mid) || 1, nx = -(mid.y2 - mid.y1) / L, ny = (mid.x2 - mid.x1) / L, d0 = WALL + fsz * 1.2 / v.s, cx = (mid.x1 + mid.x2) / 2, cy = (mid.y1 + mid.y2) / 2;
@@ -1200,7 +1272,7 @@ function fitView(b, W, H, margin = 20) { const s = Math.min((W - margin * 2) / b
 let view = null, sel = null, tool = 'select', placing = null, paintColor = PALETTE[0], paintMode = 'rect', wallMode = 'line', undoStack = [];
 const cv = $('#planCanvas');
 const TOOLS = [['select', 'Vælg', 'SELECT'], ['wall', 'Væg', 'WALL'], ['room', 'Rum', 'ROOM'], ['add', 'Indsæt', 'ADD'], ['paint', 'Farve', 'PAINT']];
-const HINTS = { select: 'Tryk for at vælge · træk for at flytte', wall: 'Træk for at tegne en væg', room: 'Træk for at tegne et rum', paint: 'Tryk eller træk på en væg eller gulvet' };
+const HINTS = { select: 'Tryk for at vælge · træk for at flytte', wall: 'Træk for at tegne en væg', room: 'Træk for at tegne et rum', paint: 'Tryk eller træk på en væg eller gulvet', measure: 'Træk mellem to punkter for at måle' };
 function openPlan() { sel = null; undoStack = []; view = null; tool = 'select'; placing = null; push('scrPlan'); setTimeout(() => { sizePlan(); fit(); renderPlanUI(); }, 40); }
 function renderPlanUI() {
   if (!sag) return;
@@ -1210,8 +1282,8 @@ function renderPlanUI() {
   $('#tools').innerHTML = TOOLS.map(([k, n, i]) => `<button class="tool ${tool === k ? 'on' : ''}" data-tool="${k}">${ico(i)}${n}</button>`).join('');
   $$('[data-tool]').forEach(b => b.onclick = () => setTool(b.dataset.tool));
   $('#btnUndo').disabled = !undoStack.length;
-  $('#palette').classList.toggle('hidden', !(tool === 'paint' || tool === 'wall') || !!sel);
-  if (tool === 'paint' || tool === 'wall') renderPalette();
+  $('#palette').classList.toggle('hidden', !(tool === 'paint' || tool === 'wall' || tool === 'room') || !!sel);
+  if (tool === 'paint' || tool === 'wall' || tool === 'room') renderPalette();
   setHint(placing ? placing.hint : HINTS[tool]);
   showInspector();
 }
@@ -1223,6 +1295,10 @@ function setTool(k) {
   tool = k; sel = null; renderPlanUI(); drawPlan();
 }
 function renderPalette() {
+  if (tool === 'room') {
+    $('#palette').innerHTML = `<button class="ib solid" id="pMeasure">${ico('MIC')}Opmål rum med tale</button><span style="font-size:13px;color:var(--dim);flex:1;min-width:0">eller træk for at tegne</span>`;
+    $('#pMeasure').onclick = () => openMeasure(true); return;
+  }
   if (tool === 'wall') {
     $('#palette').innerHTML = `<div class="pmode"><button data-wm="line" class="${wallMode === 'line' ? 'on' : ''}">Lige</button><button data-wm="free" class="${wallMode === 'free' ? 'on' : ''}">Fri hånd</button></div><span style="font-size:13px;color:var(--dim);flex:1;min-width:0">${wallMode === 'free' ? 'Tegn væggen med fingeren – fx runde vægge' : 'Træk for at tegne en lige væg'}</span>`;
     $$('#palette [data-wm]').forEach(b => b.onclick = () => { wallMode = b.dataset.wm; renderPalette(); }); return;
@@ -1261,6 +1337,7 @@ function drawPlanNow() {
 function drawDraft(ctx, col) {
   const S = (x, y) => ({ x: x * view.s + view.ox, y: y * view.s + view.oy });
   ctx.strokeStyle = col.sel; ctx.fillStyle = hexA('#007aff', .1); ctx.lineWidth = Math.max(2.5, WALL * view.s);
+  if (draft.type === 'dim') { drawDim(ctx, draft, view, col, true); return; }
   if (draft.type === 'fwall') { ctx.strokeStyle = col.wall; ctx.beginPath(); draft.pts.forEach(([x, y], i) => { const q = S(x, y); i ? ctx.lineTo(q.x, q.y) : ctx.moveTo(q.x, q.y); }); ctx.lineCap = 'round'; ctx.lineJoin = 'round'; ctx.stroke(); ctx.lineCap = 'butt'; return; }
   if (draft.type === 'free') { ctx.beginPath(); draft.pts.forEach(([x, y], i) => { const q = S(x, y); i ? ctx.lineTo(q.x, q.y) : ctx.moveTo(q.x, q.y); }); ctx.closePath(); ctx.fillStyle = hexA(paintColor, .2); ctx.fill(); ctx.strokeStyle = paintColor; ctx.lineWidth = 2; ctx.stroke(); return; }
   if (draft.type === 'wseg') { const { g, t0, t1 } = draft, L = g.L || 1, P = t => S(g.a.x + (g.b.x - g.a.x) * t / L, g.a.y + (g.b.y - g.a.y) * t / L), a = P(Math.min(t0, t1)), b = P(Math.max(t0, t1)); ctx.beginPath(); ctx.moveTo(a.x, a.y); ctx.lineTo(b.x, b.y); ctx.strokeStyle = paintColor; ctx.lineWidth += 3; ctx.stroke(); label(ctx, (a.x + b.x) / 2, (a.y + b.y) / 2 - 24, m(Math.abs(t1 - t0)) + ' m'); return; }
@@ -1328,7 +1405,7 @@ function nearestWall(wx, wy, px = 30) {
     const g = wallGeom(r, wl), a = rp(r, g.s[0], g.s[1]), b = rp(r, g.s[0] + g.u[0] * g.L, g.s[1] + g.u[1] * g.L), q = segDist(wx, wy, a.x, a.y, b.x, b.y);
     if (q.d < bd) { bd = q.d; best = { room: r, wl, t: q.t * g.L, L: g.L }; }
   }
-  for (const w of f.walls) { const q = segDist(wx, wy, w.x1, w.y1, w.x2, w.y2); if (q.d < bd) { bd = q.d; best = { wall: w, t: q.t * wlen(w), L: wlen(w) }; } }
+  for (const w of f.walls) { if (w.dim) continue; const q = segDist(wx, wy, w.x1, w.y1, w.x2, w.y2); if (q.d < bd) { bd = q.d; best = { wall: w, t: q.t * wlen(w), L: wlen(w) }; } }
   return best;
 }
 // Hvilket markeret stykke ligger under fingeren?
@@ -1413,6 +1490,7 @@ cv.addEventListener('pointermove', e => {
   const w = toW(p), dwx = w.x - gest.w0.x, dwy = w.y - gest.w0.y;
   if (placing) return;
   if (gest.pan) { view = { ...gest.v0, ox: gest.v0.ox + dx, oy: gest.v0.oy + dy }; drawPlan(); return; }
+  if (!gest.hit && tool === 'measure') { const a = snapPt(gest.w0.x, gest.w0.y), b = snapAngle(a.x, a.y, snapPt(w.x, w.y)); draft = { type: 'dim', x1: a.x, y1: a.y, x2: b.x, y2: b.y }; drawPlan(); return; }
   if (!gest.hit && tool === 'wall' && wallMode === 'free') {
     if (!draft || draft.type !== 'fwall') { const a = snapPt(gest.w0.x, gest.w0.y); draft = { type: 'fwall', pts: [[a.x, a.y]] }; }
     const l = draft.pts.at(-1); if (Math.hypot(w.x - l[0], w.y - l[1]) > 3 / view.s) draft.pts.push([w.x, w.y]); drawPlan(); return;
@@ -1462,6 +1540,7 @@ function endPtr(e) {
       delete mk.from; delete mk.len; if (!whole) { mk.from = a; mk.len = b - a; }
       o[key] = mk; sel = nw.wall ? { kind: 'wall', ref, mk: key } : { kind: 'roomwall', ref, wl: nw.wl, mk: key };
     }
+    if (d.type === 'dim' && Math.hypot(d.x2 - d.x1, d.y2 - d.y1) >= 10) { snapUndo(); const dm = { id: uid(), dim: true, x1: d.x1, y1: d.y1, x2: d.x2, y2: d.y2, openings: [], marks: {}, c: Date.now() }; f.walls.push(dm); sel = { kind: 'wall', ref: dm }; tool = 'select'; }
     if (d.type === 'fwall' && d.pts.length >= 2) {
       const last = d.pts.at(-1), e = snapPt(last[0], last[1]); d.pts[d.pts.length - 1] = [e.x, e.y];
       const pts = tidyStroke(d.pts), g = pts.length > 2 ? uid() : null; if (pts.length === 2) { const q = snapAngle(pts[0][0], pts[0][1], { x: pts[1][0], y: pts[1][1] }); pts[1] = [q.x, q.y]; } let tot = 0; for (let i = 1; i < pts.length; i++) tot += Math.hypot(pts[i][0] - pts[i - 1][0], pts[i][1] - pts[i - 1][1]);
@@ -1479,9 +1558,10 @@ function endPtr(e) {
   }
   if (!gest.moved) {
     const h = hitTest(p.x, p.y);
-    if (tool === 'paint' && h && (h.kind === 'roomwall' || h.kind === 'wall' || h.kind === 'area')) {
+    if (tool === 'paint' && h && (h.kind === 'roomwall' || (h.kind === 'wall' && !h.ref.dim) || h.kind === 'area')) {
       snapUndo();
       if (h.kind === 'area') h.ref.color = paintColor;
+      else if (h.kind === 'wall' && h.ref.grp) toast('Vægge i fri hånd er altid sorte');
       else {
         if (h.kind === 'wall' && h.ref.grp) h.ref = grpMaster(curFloor(), h.ref);
         const o = mkObj(h.ref, h.kind), k = h.ref.grp ? (Object.keys(fwMarks(h.ref))[0] || null) : tapKey(h, w);
@@ -1553,10 +1633,11 @@ function settleRoom(r) {
 /* ================= Indsæt ================= */
 let insCat = 'Døre og vinduer';
 function openInsert() {
-  const cats = ['Døre og vinduer', 'Skader og fotos', ...Object.keys(LIB)];
+  const cats = ['Døre og vinduer', 'Skader og fotos', 'Mål', ...Object.keys(LIB)];
   const body = () => {
     let items;
     if (insCat === 'Døre og vinduer') items = OPENINGS.map(([k, n]) => ({ k: 'op:' + k, n }));
+    else if (insCat === 'Mål') items = [{ k: 'ms:dim', n: 'Målebånd' }];
     else if (insCat === 'Skader og fotos') items = Object.entries(MARKS).map(([k, [n]]) => ({ k: 'mk:' + k, n }));
     else items = LIB[insCat].map(([k, n]) => ({ k: 'it:' + k, n }));
     return `${sheetHead('Indsæt')}<div class="sh-body"><div class="cats">${cats.map(c => `<button class="pill ${c === insCat ? 'on' : ''}" data-cat="${c}">${c}</button>`).join('')}</div>
@@ -1572,6 +1653,7 @@ function openInsert() {
 function iconFor(key, c) {
   const ctx = c.getContext('2d'), col = colors(); ctx.clearRect(0, 0, 96, 96);
   const [kind, k] = key.split(':');
+  if (kind === 'ms') { drawDim(ctx, { x1: 10, y1: 52, x2: 86, y2: 52 }, { s: 1, ox: 0, oy: 0 }, col, false); return; }
   if (kind === 'it') { const d = ITEM[k], s = 76 / Math.max(d.w, d.d); ctx.save(); ctx.translate(48 - d.w * s / 2, 48 - d.d * s / 2); ctx.scale(s, s); prepItemCtx(ctx, col, s); ctx.lineWidth = 2.2 / s; d.fn(ctx, d.w, d.d); ctx.restore(); }
   else if (kind === 'mk') drawMark(ctx, { type: k, x: 0, y: 0, dir: 0, value: 28 }, { s: 1, ox: k === 'moist' ? 28 : 48, oy: k === 'photo' ? 66 : 48 }, col, k === 'photo' ? 'F' : k === 'moist' ? '' : '!', false, 20, true);
   else {
@@ -1582,6 +1664,7 @@ function iconFor(key, c) {
 }
 function startPlacing(key) {
   closeSheet(); const [kind, k] = key.split(':');
+  if (kind === 'ms') { placing = null; tool = 'measure'; sel = null; renderPlanUI(); $('#hint').style.opacity = 1; return; }
   const name = kind === 'it' ? ITEM[k].n : kind === 'mk' ? MARKS[k][0] : OPENINGS.find(o => o[0] === k)[1];
   placing = { kind, k, hint: kind === 'op' ? `Tryk på en væg for at sætte ${name.toLowerCase()}` : `Tryk på tegningen for at placere: ${name}` };
   tool = 'select'; sel = null; renderPlanUI(); $('#hint').style.opacity = 1;
@@ -1653,6 +1736,10 @@ function bindColor(mk, onRemove, hDefault, L) {
   const nt = $('#iNote'); if (nt) nt.onchange = () => { mk.note = nt.value; changed(); };
   const rm = $('#iRemove'); if (rm) rm.onclick = () => { snapUndo(); onRemove(); changed(); showInspector(); };
 }
+// Vægmateriale: vælg eller skriv selv (fx gips, beton)
+const MATS = ['Gips', 'Hård væg', 'Beton', 'Mursten', 'Letbeton', 'Træ'];
+function matRow(cur) { return `<div class="fr"><label>Materiale</label><input id="iMat" value="${esc(cur || '')}" placeholder="Fx gips eller beton" autocomplete="off"></div><div class="fr" style="flex-wrap:wrap;gap:6px">${MATS.map(x => `<button class="pill ${x === cur ? 'on' : ''}" data-mat="${x}">${x}</button>`).join('')}</div>`; }
+function bindMat(set) { const i = $('#iMat'); if (!i) return; i.onchange = () => { snapUndo(); set(i.value.trim()); changed(); showInspector(); }; i.onkeydown = e => { if (e.key === 'Enter') i.blur(); }; $$('#insp [data-mat]').forEach(b => b.onclick = () => { snapUndo(); set(b.classList.contains('on') ? '' : b.dataset.mat); changed(); showInspector(); }); }
 function segLen(mk, L) { const [a, b] = segOf(mk, L); return b - a; }
 function bindSeg(mk, L) {
   const fr = $('#iFrom'), to = $('#iTo'); if (!fr) return;
@@ -1676,30 +1763,33 @@ function showInspector() {
     case 'roomwall': {
       const L = wallLen(r, sel.wl), all = marksOn(r, 'roomwall', sel.wl), key = sel.mk && r.wallMarks[sel.mk] ? sel.mk : all[0]?.[0], mk = key ? r.wallMarks[key] : null; sel.mk = key;
       h = head(`Væg ${sel.wl} · ${esc(r.name)}`, mk ? (all.length > 1 ? `Markeret stykke (${all.findIndex(e => e[0] === key) + 1} af ${all.length})` : 'Markeret væg') : 'Tryk på en farve for at markere væggen') +
+matRow(r.mat?.[sel.wl]) +
         `<div class="fr"><label>Længde</label><input id="iLen" inputmode="decimal" value="${m(L)}"><span class="is">m</span></div>` + (mk ? `<div class="fr"><label>Stykke</label><input id="iFrom" inputmode="decimal" value="${m(segOf(mk, L)[0])}"><span class="is">til</span><input id="iTo" inputmode="decimal" value="${m(segOf(mk, L)[1])}"><span class="is">m</span></div><div class="fr"><button class="ib" id="iWhole">Hele væggen</button><span class="is">Målt fra væggens start. Træk langs væggen med Farve for at markere et stykke.</span></div>` : '') +
         (mk ? colorBlock(mk, null, true, true, r.h || DEF_H, segLen(mk, L)) : `<div class="fr">${PALETTE.map(c => `<button class="sw" data-new="${c}" style="background:${c}" aria-label="Farve"></button>`).join('')}</div>`);
       after = () => {
+        bindMat(v => { r.mat = r.mat || {}; if (v) r.mat[sel.wl] = v; else delete r.mat[sel.wl]; });
         $('#iLen').onchange = () => { const v = parseM($('#iLen').value); if (v >= 20) { snapUndo(); r[(sel.wl === 'A' || sel.wl === 'C') ? 'w' : 'l'] = v; clampOpenings(r); changed(); } showInspector(); };
         $$('#insp [data-new]').forEach(b => b.onclick = () => { snapUndo(); sel.mk = newKey(r, 'roomwall', sel.wl); r.wallMarks[sel.mk] = { color: b.dataset.new, h: null, note: '', c: Date.now() }; changed(); showInspector(); });
         if (mk) { bindColor(mk, () => { delete r.wallMarks[key]; sel.mk = null; }, r.h || DEF_H, segLen(mk, L)); bindSeg(mk, L); }
       };
       break;
     }
-    case 'wall': if (r.grp) {
+    case 'wall': if (r.dim) {
+      h = head('Målebånd', `<b>${m(wlen(r))} m</b> · træk i prikkerne for at flytte enderne`, delBtn);
+      break;
+    } else if (r.grp) {
       const g = grpMaster(curFloor(), r), o = fwMarks(g), key = Object.keys(o)[0], mk = key ? o[key] : null, L = grpLen(curFloor(), g); sel.ref = g;
-      h = head('Buet væg', `Længde i alt ${m(L)} m`, delBtn) +
-        (mk ? colorBlock(mk, null, true, true, DEF_H, L) : `<div class="fr">${PALETTE.map(c => `<button class="sw" data-new="${c}" style="background:${c}" aria-label="Farve"></button>`).join('')}</div>`);
-      after = () => {
-        $$('#insp [data-new]').forEach(b => b.onclick = () => { snapUndo(); o['1'] = { color: b.dataset.new, h: null, note: '', c: Date.now() }; changed(); showInspector(); });
-        if (mk) bindColor(mk, () => { delete o[key]; }, DEF_H, L);
-      };
+      h = head('Væg i fri hånd', `Længde i alt ${m(L)} m · altid sort`, delBtn) + matRow(g.mat);
+      after = () => { bindMat(v => { if (v) g.mat = v; else delete g.mat; }); };
       break;
     } else {
       const L = wlen(r), o = fwMarks(r), all = Object.keys(o), key = sel.mk && o[sel.mk] ? sel.mk : all[0], mk = key ? o[key] : null; sel.mk = key;
       h = head('Væg', mk && all.length > 1 ? `Markeret stykke (${all.indexOf(key) + 1} af ${all.length})` : mk ? 'Markeret væg · træk i prikkerne for at flytte enderne' : 'Træk i prikkerne for at flytte enderne', delBtn) +
+matRow(r.mat) +
         `<div class="fr"><label>Længde</label><input id="iLen" inputmode="decimal" value="${m(L)}"><span class="is">m</span></div>` + (mk ? `<div class="fr"><label>Stykke</label><input id="iFrom" inputmode="decimal" value="${m(segOf(mk, L)[0])}"><span class="is">til</span><input id="iTo" inputmode="decimal" value="${m(segOf(mk, L)[1])}"><span class="is">m</span></div><div class="fr"><button class="ib" id="iWhole">Hele væggen</button><span class="is">Målt fra væggens start. Træk langs væggen med Farve for at markere et stykke.</span></div>` : '') +
         (mk ? colorBlock(mk, null, true, true, DEF_H, segLen(mk, L)) : `<div class="fr">${PALETTE.map(c => `<button class="sw" data-new="${c}" style="background:${c}" aria-label="Farve"></button>`).join('')}</div>`);
       after = () => {
+        bindMat(v => { if (v) r.mat = v; else delete r.mat; });
         $('#iLen').onchange = () => { const v = parseM($('#iLen').value); if (v >= 10) { snapUndo(); const ux = (r.x2 - r.x1) / L, uy = (r.y2 - r.y1) / L; r.x2 = r.x1 + ux * v; r.y2 = r.y1 + uy * v; changed(); } showInspector(); };
         $$('#insp [data-new]').forEach(b => b.onclick = () => { snapUndo(); sel.mk = newKey(r, 'wall'); o[sel.mk] = { color: b.dataset.new, h: null, note: '', c: Date.now() }; changed(); showInspector(); });
         if (mk) { bindColor(mk, () => { delete o[key]; sel.mk = null; }, DEF_H, segLen(mk, L)); bindSeg(mk, L); }
@@ -1871,7 +1961,7 @@ function header(x, title, n, total) {
   x.fillStyle = '#1c1c1e'; x.textAlign = 'left'; x.textBaseline = 'alphabetic';
   x.font = `700 44px ${FONT}`; x.fillText(title, 90, 130, PW - 180);
   x.font = `400 22px ${FONT}`; x.fillStyle = '#6e6e73';
-  x.fillText([sag.name, sag.address, sag.info.claim ? 'Skadesnr. ' + sag.info.claim : '', dateDk(sag.date)].filter(Boolean).join('  ·  '), 90, 170, PW - 180);
+  x.fillText([sag.name, sag.address !== sag.name ? sag.address : '', sag.info.claim ? 'Skadesnr. ' + sag.info.claim : '', dateDk(sag.date)].filter(Boolean).join('  ·  '), 90, 170, PW - 180);
   x.fillStyle = '#d1d1d6'; x.fillRect(90, 192, PW - 180, 2);
   x.font = `400 18px ${FONT}`; x.fillStyle = '#8e8e93'; x.textAlign = 'right'; x.fillText(`Side ${n} af ${total}`, PW - 90, PH - 60);
   x.textAlign = 'left'; x.fillText('Mål er indvendige mål i meter. Tegningen er vejledende.', 90, PH - 60);
@@ -2000,6 +2090,149 @@ if ('serviceWorker' in navigator) {
   navigator.serviceWorker.register('sw.js').then(reg => { document.addEventListener('visibilitychange', () => { if (!document.hidden) reg.update().catch(() => {}); }); }).catch(() => {});
   navigator.serviceWorker.addEventListener('controllerchange', () => { if (!hadCtrl) return; newVersion = true; if (stack.at(-1) === 'scrLock') location.reload(); else toast('Ny version hentet – bruges næste gang appen låses'); });
 }
+
+/* ================= Opmål rum (guidet, med tale) =================
+   Appen spørger trin for trin og tegner rummet imens. Alt foregår på enheden:
+   tale bliver til tekst via tastaturets mikrofon eller browserens egen talegenkendelse. */
+const ITEM_WORDS = [
+  ['opvaskemaskine', 'opv'], ['opvasker', 'opv'], ['opvask', 'opv'], ['køleskab', 'koel'], ['fryseskab', 'koel'], ['fryser', 'koel'], ['køl', 'koel'],
+  ['kogeplade', 'kogeplade'], ['komfur', 'kogeplade'], ['induktion', 'kogeplade'], ['ovn', 'ovn'], ['køkkenvask', 'vask'], ['vask', 'vask'],
+  ['overskab', 'overskab'], ['emhætte', 'emh'], ['underskab', 'underskab'], ['skuffer', 'underskab'], ['skab', 'underskab'], ['køkkenø', 'oe'],
+  ['vaskemaskine', 'vm'], ['tørretumbler', 'tt'], ['toilet', 'toilet'], ['håndvask', 'haandvask'], ['bruseniche', 'bruser'], ['bruser', 'bruser'],
+  ['badekar', 'badekar'], ['radiator', 'radiator'], ['vandvarmer', 'vandvarmer'], ['el-tavle', 'eltavle'], ['eltavle', 'eltavle']
+];
+const UPPER = new Set(['overskab', 'emh']);       // hænger på væggen og flytter ikke "gulv-rækken"
+function parseRun(text) {
+  const out = []; let t = ' ' + text.toLowerCase().replace(/[.!?]/g, ' ') + ' ';
+  if (/\b(intet|ingenting|ikke noget|tom|nej)\b/.test(t) && !ITEM_WORDS.some(([w]) => t.includes(w))) return out;
+  const start = t.match(/\b(?:starter|start|begynder)\s*(?:med\s*)?(\d+(?:[.,]\d+)?\s*(?:cm|m|meter|centimeter)?)/);
+  if (start) { const n = numsIn(start[1])[0]; if (n) out.push({ gap: n.cm }); t = t.replace(start[0], ' '); }
+  for (const part of t.split(/,|\bså\b|\bog\b|\bderefter\b|\bnæste\b|\bherefter\b|\bplus\b/)) {
+    const p = part.trim(); if (!p) continue;
+    const n = numsIn(p)[0];
+    if (/\b(mellemrum|luft|plads|hul|åbent)\b/.test(p)) { if (n) out.push({ gap: n.cm }); continue; }
+    const hit = ITEM_WORDS.find(([w]) => p.includes(w));
+    if (hit) { const cnt = (p.match(/\b(to|tre|fire|fem|2|3|4|5)\s+(?:under|over)?skab/) || [])[1]; const times = cnt ? (NUMW[cnt] || +cnt) : 1;
+      for (let i = 0; i < times; i++) out.push({ k: hit[1], w: n && !cnt ? n.cm : null }); }
+  }
+  return out;
+}
+function parseOpening(text, type) {
+  const t = text.toLowerCase(); if (/^\s*(nej|ingen|ikke flere|færdig|videre|næste)\b/.test(t)) return null;
+  const wl = wallIn(t), ns = numsIn(t);
+  const bred = t.match(/bred(?:de)?\s*(\d+(?:[.,]\d+)?\s*(?:cm|m|meter)?)/);
+  let width = bred ? numsIn(bred[1])[0]?.cm : null, dist = null;
+  for (const n of ns) { if (bred && n.at >= t.indexOf(bred[0]) && n.at < t.indexOf(bred[0]) + bred[0].length) continue; if (dist == null) dist = n.cm; else if (width == null) width = n.cm; }
+  return { wall: wl, dist: dist ?? null, width: width || (type === 'window' ? 120 : type === 'door2' ? 140 : 90) };
+}
+// "fra venstre, når du kigger på væggen": væg A og B måles fra deres start, C og D fra deres slutning
+const fromLeft = (wl, L, d, w) => (wl === 'A' || wl === 'B') ? d : L - d - w;
+
+let OM = null;
+const OM_STEPS = [
+  { id: 'name', q: () => 'Hvad hedder rummet?', ph: 'Fx køkken' },
+  { id: 'w', q: () => 'Hvor lang er væg A – den øverste væg?', ph: 'Fx 3,45', wl: 'A' },
+  { id: 'l', q: () => 'Hvor lang er væg B – væggen til højre?', ph: 'Fx 4,10', wl: 'B' },
+  { id: 'h', q: () => 'Hvor højt er der til loftet? Sig "videre" for 2,50.', ph: 'Fx 2,40' },
+  { id: 'door', q: () => OM.r.openings.some(o => o.type !== 'window') ? 'Er der flere døre? Sig "nej" for at gå videre.' : 'Hvor er døren? Sig væggen, afstand fra venstre hjørne og bredde – fx "væg C, 60, bred 90".', ph: 'Fx væg C 60 bred 90', multi: true },
+  { id: 'window', q: () => OM.r.openings.some(o => o.type === 'window') ? 'Flere vinduer? Sig "nej" for at gå videre.' : 'Hvor er vinduerne? Fx "væg A, 80, bred 120". Sig "nej" hvis ingen.', ph: 'Fx væg A 80 bred 120', multi: true },
+  ...['A', 'B', 'C', 'D'].map(wl => ({ id: 'run' + wl, wl, q: () => `Hvad står langs væg ${wl}? Sig det fra venstre, fx "køleskab 60, underskab 120, komfur, opvaskemaskine". Sig "intet" hvis tom.`, ph: 'Fx køleskab 60, vask 80, opvaskemaskine' })),
+];
+function omSay(t) { try { if (localStorage.getItem('plantegning.tts') === '0' || !window.speechSynthesis) return; speechSynthesis.cancel(); const u = new SpeechSynthesisUtterance(t); u.lang = 'da-DK'; u.rate = 1.05; speechSynthesis.speak(u); } catch (e) {} }
+function openMeasure(fromPlan) {
+  const name = 'Rum ' + (curFloor().rooms.length + 1);
+  OM = { step: 0, fromPlan, r: { id: uid(), name, w: 300, l: 400, h: DEF_H, x: 0, y: 0, rot: 0, photos: [], openings: [], wallMarks: {}, note: '', c: Date.now() }, items: [], log: [] };
+  const SR = window.SpeechRecognition || window.webkitSpeechRecognition, tts = localStorage.getItem('plantegning.tts') !== '0';
+  openSheet(`${sheetHead('Opmål rum', 'Luk', 'Tilføj rum')}<div class="sh-body">
+    <canvas id="omCv" style="width:100%;height:190px;border-radius:18px;background:#fff;display:block"></canvas>
+    <div id="omQ" style="font-size:19px;font-weight:600;margin:14px 4px 10px;line-height:1.3"></div>
+    <div class="group"><div class="row" style="gap:8px"><input id="omIn" autocomplete="off" enterkeyhint="next" style="flex:1;text-align:left">${SR ? `<button class="xbtn" id="omMic" aria-label="Tal" style="width:44px;height:44px;border-radius:22px">${ico('MIC')}</button>` : ''}</div></div>
+    <div style="display:flex;gap:8px;margin:10px 0 4px;flex-wrap:wrap"><button class="ib solid" id="omNext">Næste</button><button class="ib" id="omSkip">Spring over</button><button class="ib" id="omBack">Tilbage</button>
+      <button class="ib" id="omTts" style="margin-left:auto">${tts ? 'Læs op: til' : 'Læs op: fra'}</button></div>
+    <div class="group-f" id="omHint">${SR ? 'Tryk på mikrofonen og tal, eller brug mikrofonen på tastaturet.' : 'Brug mikrofonen på tastaturet og tal, eller skriv.'}</div>
+    <div class="group-h">Indtil nu</div><div class="group" id="omLog"><div class="row v">Intet endnu</div></div></div>`);
+  bindSheetX();
+  const inp = $('#omIn');
+  $('#omNext').onclick = () => omAnswer(inp.value);
+  inp.onkeydown = e => { if (e.key === 'Enter') { e.preventDefault(); omAnswer(inp.value); } };
+  $('#omSkip').onclick = () => omAnswer('', true);
+  $('#omBack').onclick = () => { if (OM.step > 0) { OM.step--; omShow(); } };
+  $('#omTts').onclick = () => { const on = localStorage.getItem('plantegning.tts') === '0'; localStorage.setItem('plantegning.tts', on ? '1' : '0'); $('#omTts').textContent = on ? 'Læs op: til' : 'Læs op: fra'; if (!on) speechSynthesis?.cancel(); };
+  if (SR) $('#omMic').onclick = () => {
+    try { const rec = new SR(); rec.lang = 'da-DK'; rec.interimResults = true; rec.maxAlternatives = 1; speechSynthesis?.cancel();
+      $('#omMic').style.background = '#ff3b30'; $('#omMic').style.color = '#fff';
+      rec.onresult = e => { const res = e.results[e.results.length - 1]; inp.value = [...e.results].map(x => x[0].transcript).join(' '); if (res.isFinal) { rec.stop(); omAnswer(inp.value); } };
+      rec.onend = rec.onerror = () => { const b = $('#omMic'); if (b) { b.style.background = ''; b.style.color = ''; } };
+      rec.start(); } catch (e) { toast('Brug mikrofonen på tastaturet'); }
+  };
+  $('#shOk').onclick = omFinish;
+  omShow();
+}
+function omShow() {
+  const st = OM_STEPS[OM.step], q = st.q(); $('#omQ').textContent = q; const inp = $('#omIn'); inp.value = ''; inp.placeholder = st.ph;
+  inp.inputMode = (st.id === 'w' || st.id === 'l' || st.id === 'h') ? 'decimal' : 'text';
+  $('#omNext').textContent = OM.step === OM_STEPS.length - 1 ? 'Færdig' : 'Næste';
+  omDraw(st.wl); omLogRender(); omSay(q);
+  setTimeout(() => inp.focus(), 60);
+}
+function omLog(t) { OM.log.push(t); }
+function omLogRender() { $('#omLog').innerHTML = OM.log.length ? OM.log.map(t => `<div class="row" style="font-size:15px">${esc(t)}</div>`).join('') : '<div class="row v">Intet endnu</div>'; }
+function omAnswer(text, skip) {
+  const st = OM_STEPS[OM.step], r = OM.r, t = (text || '').trim(), tl = t.toLowerCase();
+  if (!skip && t) switch (st.id) {
+    case 'name': r.name = t.charAt(0).toUpperCase() + t.slice(1); omLog('Navn: ' + r.name); break;
+    case 'w': case 'l': case 'h': {
+      const n = numsIn(tl)[0]; if (!n && !/videre|næste/.test(tl)) { toast('Sig et mål, fx 3,45'); return; }
+      if (n) { if (n.cm < (st.id === 'h' ? 150 : 50) || n.cm > 3000) { toast('Det mål ser forkert ud – prøv igen'); return; } r[st.id] = n.cm;
+        omLog(st.id === 'h' ? `Loft: ${m(n.cm)} m` : `Væg ${st.id === 'w' ? 'A og C' : 'B og D'}: ${m(n.cm)} m`); }
+      break;
+    }
+    case 'door': case 'window': {
+      const type = st.id === 'window' ? 'window' : /dobbelt/.test(tl) ? 'door2' : 'door', o = parseOpening(tl, type);
+      if (o) { const L = wallLen(r, o.wall), width = Math.min(o.width, L), d = o.dist == null ? (L - width) / 2 : o.dist;
+        const pos = Math.max(0, Math.min(L - width, Math.round(fromLeft(o.wall, L, d, width))));
+        r.openings.push({ id: uid(), type, wall: o.wall, pos, width, flip: 0 });
+        omLog(`${type === 'window' ? 'Vindue' : type === 'door2' ? 'Dobbeltdør' : 'Dør'} i væg ${o.wall}: ${m(width)} m bred, ${m(d)} m fra venstre`); omDraw(o.wall); omLogRender(); $('#omIn').value = '';
+        const q = st.q(); $('#omQ').textContent = q; omSay(q); return; }   // samme trin igen: "flere?"
+      break;
+    }
+    default: if (st.id.startsWith('run')) {
+      const list = parseRun(tl), wl = st.wl, L = wallLen(r, wl); OM.items = OM.items.filter(i => i.wl !== wl);
+      let low = 0, up = 0; const names = [];
+      for (const e of list) {
+        if (e.gap) { low += e.gap; up += e.gap; continue; }
+        const d = ITEM[e.k], w = e.w || d.w, upper = UPPER.has(e.k), cur = upper ? up : low;
+        if (cur + w > L + 1) { toast(`Der er ikke plads til mere på væg ${wl}`); break; }
+        OM.items.push({ wl, k: e.k, w, d: d.d, t: cur + w / 2 }); names.push(`${d.n} ${m(w)}`);
+        if (upper) up += w; else low += w;
+      }
+      if (names.length) omLog(`Væg ${wl}: ${names.join(', ')}`);
+    }
+  }
+  if (OM.step < OM_STEPS.length - 1) { OM.step++; omShow(); } else omFinish();
+}
+// Elementernes placering: midtpunkt t målt fra venstre, når man kigger på væggen
+function omPlaceItems(r) {
+  return OM.items.map(i => { const g = wallGeom(r, i.wl), t = (i.wl === 'A' || i.wl === 'B') ? i.t : g.L - i.t, base = { A: 0, B: 90, C: 180, D: 270 }[i.wl];
+    const p = rp(r, g.s[0] + g.u[0] * t - g.out[0] * i.d / 2, g.s[1] + g.u[1] * t - g.out[1] * i.d / 2);
+    return { id: uid(), k: i.k, x: Math.round(p.x), y: Math.round(p.y), w: i.w, d: i.d, rot: (base + (r.rot || 0)) % 360, c: Date.now() }; });
+}
+function omDraw(wl) {
+  const cv = $('#omCv'); if (!cv) return; const b = cv.getBoundingClientRect(), dpr = devicePixelRatio || 1; cv.width = b.width * dpr; cv.height = b.height * dpr;
+  const ctx = cv.getContext('2d'); ctx.setTransform(dpr, 0, 0, dpr, 0, 0); const col = colors(true); ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, b.width, b.height);
+  const r = { ...OM.r, x: 0, y: 0 }, f = { rooms: [r], walls: [], items: omPlaceItems(r), marks: [], areas: [] };
+  const v = fitView({ x: -60, y: -60, w: r.w + 120, h: r.l + 120 }, b.width, b.height, 8);
+  LBL = []; drawRoom(ctx, r, v, col, {}); for (const it of f.items) drawItem(ctx, it, v, col, false);
+  drawRoom(ctx, r, v, col, { layer: 'top', allDims: true, letters: true, selWall: wl, fs: 11, nameFs: 14 }); LBL = null;
+}
+function omFinish() {
+  const r = OM.r, f = curFloor(); snapUndo?.();
+  Object.assign(r, nextSpot()); f.rooms.push(r); f.items.push(...omPlaceItems(r));
+  touch(); closeSheet(); speechSynthesis?.cancel(); toast(`${r.name} er tegnet`);
+  if (OM.fromPlan) { sel = { kind: 'room', ref: r }; tool = 'select'; changed(); renderPlanUI(); fit(); } else renderSag();
+  OM = null;
+}
+
 </script>
 </body>
 </html>

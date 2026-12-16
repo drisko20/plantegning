@@ -1,7 +1,7 @@
-// Plantegning service worker – version 2.0.6
+// Plantegning service worker – version 2.2.0
 // Gemmer appens filer, så den virker uden internet.
 // Ret VERSION ved hver opdatering, så iPhone henter de nye filer.
-const VERSION = '2.0.6';
+const VERSION = '2.2.0';
 const CACHE = 'plantegning-' + VERSION;
 const FILES = ['./', 'index.html', 'manifest.json', 'icon-192.png', 'icon-512.png', 'apple-touch-icon.png'];
 
