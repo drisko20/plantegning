@@ -1,8 +1,9 @@
 <!doctype html>
 <!--
   Plantegning – webapp til besigtigelser
-  Version 2.0.2 (16.12.2026)
+  Version 2.0.3 (16.12.2026)
   Ændringslog:
+  2.0.3  Tegningen har altid hvid baggrund, også i mørk tilstand og i Brave/Chrome med tvungen mørk tilstand.
   2.0.2  Ingen nummer-cirkler på farvede vægge (de står med farve i skadeslisten).
          Efter du har tegnet en væg eller et rum, skifter appen selv til "Vælg".
          Flere markerede stykker på samme væg (fx rødt og gult).
@@ -43,11 +44,14 @@
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="default">
 <meta name="apple-mobile-web-app-title" content="Plantegning">
+<!-- "only light" forhindrer at browseren (fx Brave/Chrome "tving mørk tilstand") selv vender farverne; appens egen mørke tilstand virker stadig -->
+<meta name="color-scheme" content="only light">
 <meta name="theme-color" content="#f2f2f7" media="(prefers-color-scheme: light)">
 <meta name="theme-color" content="#000000" media="(prefers-color-scheme: dark)">
 <link rel="manifest" href="manifest.json">
 <link rel="apple-touch-icon" href="apple-touch-icon.png">
 <style>
+:root{color-scheme:only light}
 :root{
   --bg:#f2f2f7; --cell:rgba(255,255,255,.82); --solid:#fff; --text:#000; --dim:rgba(60,60,67,.62); --sep:rgba(60,60,67,.16);
   --fill:rgba(118,118,128,.13); --accent:#007aff; --danger:#ff3b30; --green:#34c759;
@@ -61,6 +65,11 @@
   --glass:rgba(40,40,44,.55); --glassb:rgba(255,255,255,.14); --gshadow:0 10px 34px rgba(0,0,0,.5);
   --canvas:#1c1c1e; --grid:#26262a; --grid2:#34343a; --wall:#f2f2f7;
 }}
+/* Tegneskærmen er altid lys (hvid tegning), også i mørk tilstand */
+#scrPlan{--bg:#fff; --cell:rgba(255,255,255,.82); --solid:#fff; --text:#000; --dim:rgba(60,60,67,.62); --sep:rgba(60,60,67,.16);
+  --fill:rgba(118,118,128,.13); --accent:#007aff; --danger:#ff3b30; --green:#34c759;
+  --glass:rgba(255,255,255,.55); --glassb:rgba(255,255,255,.78); --gshadow:0 10px 34px rgba(0,0,0,.13);
+  --canvas:#fff; --grid:#eef0f4; --grid2:#dde1e8; --wall:#1c1c1e; color:var(--text); background:#fff}
 *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
 html,body{margin:0;height:100%;background:var(--bg);color:var(--text);overscroll-behavior:none;overflow:hidden;
   font:17px/1.3 var(--font);-webkit-font-smoothing:antialiased;-webkit-user-select:none;user-select:none;-webkit-touch-callout:none}
@@ -140,12 +149,12 @@ svg{display:block}
 
 /* Tegning */
 #planWrap{position:absolute;inset:0;background:var(--canvas);touch-action:none;overflow:hidden}
-#planCanvas{position:absolute;inset:0;width:100%;height:100%;touch-action:none}
+#planCanvas{position:absolute;inset:0;width:100%;height:100%;touch-action:none;background:#fff;color-scheme:only light}
 .floors{border-radius:24px;padding:4px;display:flex;gap:2px;max-width:calc(100vw - 150px);overflow-x:auto;scrollbar-width:none}
 .floors::-webkit-scrollbar{display:none}
 .floors button{padding:9px 13px;border-radius:19px;font-size:14px;font-weight:600;white-space:nowrap}
 .floors button.on{background:var(--accent);color:#fff}
-.planTitle{position:absolute;z-index:4;top:calc(env(safe-area-inset-top) + 62px);left:0;right:0;text-align:center;font-size:13px;font-weight:600;color:var(--dim);pointer-events:none}
+.planTitle{position:absolute;z-index:4;top:calc(env(safe-area-inset-top) + 62px);left:0;right:0;text-align:center;font-size:13px;font-weight:600;color:rgba(60,60,67,.62);pointer-events:none}
 .hint{position:absolute;z-index:4;top:calc(env(safe-area-inset-top) + 86px);left:50%;transform:translateX(-50%);padding:8px 16px;border-radius:18px;font-size:14px;font-weight:500;white-space:nowrap;transition:opacity .3s;pointer-events:none;max-width:92vw;overflow:hidden;text-overflow:ellipsis}
 .dock{position:absolute;z-index:6;left:max(14px,env(safe-area-inset-left));right:max(14px,env(safe-area-inset-right));bottom:calc(env(safe-area-inset-bottom) + 12px);display:flex;gap:10px;align-items:center}
 .tools{flex:1;border-radius:34px;height:66px;padding:5px;display:flex;justify-content:space-between;align-items:center}
@@ -217,8 +226,8 @@ svg{display:block}
   .items{grid-template-columns:repeat(4,1fr)}
   .kbd{display:block!important}
 }
-.kbd{display:none;position:absolute;left:16px;bottom:14px;font-size:12px;color:var(--dim);z-index:4}
-.kbd b{font-weight:600;background:var(--fill);border-radius:4px;padding:1px 5px}
+.kbd{display:none;position:absolute;left:16px;bottom:14px;font-size:12px;color:rgba(60,60,67,.7);z-index:4}
+.kbd b{font-weight:600;background:rgba(118,118,128,.13);border-radius:4px;padding:1px 5px}
 </style>
 </head>
 <body>
@@ -299,7 +308,7 @@ svg{display:block}
 <div class="toast" id="toast"></div>
 <script>
 'use strict';
-const VERSION = '2.0.2';
+const VERSION = '2.0.3';
 const WALL = 10;          // vægtykkelse (cm)
 const DEF_H = 250;        // standard rumhøjde (cm)
 const ICONS = {
@@ -751,7 +760,7 @@ function drawRoomPreview() {
   const r = cv.getBoundingClientRect(), dpr = devicePixelRatio || 1;
   cv.width = r.width * dpr; cv.height = r.height * dpr;
   const ctx = cv.getContext('2d'); ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-  const col = colors(); ctx.fillStyle = col.canvas; ctx.fillRect(0, 0, r.width, r.height);
+  const col = colors(true); ctx.fillStyle = col.canvas; ctx.fillRect(0, 0, r.width, r.height);
   const solo = { ...room, x: 0, y: 0, rot: 0 };
   const pad = 44, s = Math.min((r.width - pad * 2) / (room.w + WALL * 2), (r.height - pad * 2) / (room.l + WALL * 2));
   drawRoom(ctx, solo, { s, ox: (r.width - room.w * s) / 2, oy: (r.height - room.l * s) / 2 }, col, { letters: true, allDims: true, label: false });
@@ -1204,7 +1213,7 @@ function drawPlanNow() {
   if (!sag || !view || stack.at(-1) !== 'scrPlan') return;
   const r = cv.getBoundingClientRect(), d = devicePixelRatio || 1, ctx = cv.getContext('2d');
   ctx.setTransform(d, 0, 0, d, 0, 0);
-  const col = colors(); ctx.fillStyle = col.canvas; ctx.fillRect(0, 0, r.width, r.height);
+  const col = colors(true); ctx.fillStyle = col.canvas; ctx.fillRect(0, 0, r.width, r.height);   // tegningen er altid hvid
   drawGrid(ctx, view, r.width, r.height, col);
   drawFloor(ctx, curFloor(), view, col, { sel: sel || {} });
   if (draft) drawDraft(ctx, col);
