@@ -1,8 +1,11 @@
 <!doctype html>
 <!--
   Plantegning – webapp til besigtigelser
-  Version 2.2.1 (16.12.2026)
+  Version 2.3.0 (16.12.2026)
   Ændringslog:
+  2.3.0  Hold og træk døre, vinduer, inventar og markeringer fra Indsæt ud på tegningen.
+         Inventar: "Kopiér ved siden af" og træk i det blå hjørne for at ændre størrelse.
+         Ny markering "Skadens udspring" (rød cirkel med ringe) under Skader og fotos.
   2.2.1  "Opmål rum med tale" er fjernet igen (Indtal rum bliver).
          Koden går altid videre uden OK – også første gang og når du vælger en ny kode.
   2.2.0  Vægmateriale: vælg eller skriv selv (gips, beton …) – vises på tegningen og i skadeslisten.
@@ -226,6 +229,8 @@ svg{display:block}
 .items{display:grid;grid-template-columns:repeat(3,1fr);gap:8px}
 .items button{display:flex;flex-direction:column;align-items:center;gap:6px;padding:12px 4px;background:var(--cell);border-radius:20px;font-size:12.5px;min-height:96px;justify-content:center}
 .items canvas{width:48px;height:48px}
+.items button{-webkit-user-select:none;user-select:none;-webkit-touch-callout:none}
+.insghost{position:fixed;left:0;top:0;width:64px;height:64px;z-index:9999;pointer-events:none;opacity:.85;filter:drop-shadow(0 4px 10px rgba(0,0,0,.25))}
 
 /* Fotovisning */
 #viewer{position:fixed;inset:0;background:#000;z-index:60;display:flex;flex-direction:column}
@@ -334,7 +339,7 @@ svg{display:block}
 <div class="toast" id="toast"></div>
 <script>
 'use strict';
-const VERSION = '2.2.1';
+const VERSION = '2.3.0';
 /* Fejllog: gemmes KUN lokalt (localStorage), sendes aldrig. Kun fejltekst + linje, ingen sagsdata. */
 const ERRK = 'plantegning.errlog';
 function errLog() { try { return JSON.parse(localStorage.getItem(ERRK) || '[]'); } catch { return []; } }
@@ -1050,16 +1055,18 @@ const LIB = {
 };
 const ITEM = {}; for (const [cat, list] of Object.entries(LIB)) for (const [k, n, w, d, fn] of list) ITEM[k] = { k, n, w, d, fn, cat };
 const OPENINGS = [['door', 'Dør', 90], ['door2', 'Dobbeltdør', 150], ['window', 'Vindue', 120]];
-const MARKS = { photo: ['Fotopunkt', '#5856d6'], moist: ['Fugtmåling', '#007aff'], fugt: ['Fugt', '#007aff'], revne: ['Revne', '#ff9500'], skimmel: ['Skimmel', '#34c759'], sod: ['Brand/sod', '#1c1c1e'], note: ['Note', '#8e8e93'] };
+const MARKS = { photo: ['Fotopunkt', '#5856d6'], moist: ['Fugtmåling', '#007aff'], fugt: ['Fugt', '#007aff'], kilde: ['Skadens udspring', '#ff3b30'], revne: ['Revne', '#ff9500'], skimmel: ['Skimmel', '#34c759'], sod: ['Brand/sod', '#1c1c1e'], note: ['Note', '#8e8e93'] };
 
 /* ================= Tegning ================= */
 function prepItemCtx(ctx, col, s) { ctx.$fill = col.itemFill; ctx.$soft = hexA(col.item, .1); ctx.$ink = col.item; ctx.strokeStyle = col.item; ctx.lineWidth = 1.6 / s; }
+function itemCorner(it, pad = 0) { const a = (it.rot || 0) * Math.PI / 180, lx = it.w / 2 + pad, ly = it.d / 2 + pad; return { x: it.x + lx * Math.cos(a) - ly * Math.sin(a), y: it.y + lx * Math.sin(a) + ly * Math.cos(a) }; }
 function drawItem(ctx, it, v, col, sel) {
   const def = ITEM[it.k]; if (!def) return;
   ctx.save(); ctx.translate(it.x * v.s + v.ox, it.y * v.s + v.oy); ctx.rotate((it.rot || 0) * Math.PI / 180); ctx.scale(v.s, v.s);
   ctx.translate(-it.w / 2, -it.d / 2); prepItemCtx(ctx, col, v.s);
   def.fn(ctx, it.w, it.d);
-  if (sel) { ctx.strokeStyle = col.sel; ctx.lineWidth = 2.5 / v.s; ctx.setLineDash([6 / v.s, 4 / v.s]); ctx.strokeRect(-4 / v.s, -4 / v.s, it.w + 8 / v.s, it.d + 8 / v.s); ctx.setLineDash([]); }
+  if (sel) { ctx.strokeStyle = col.sel; ctx.lineWidth = 2.5 / v.s; ctx.setLineDash([6 / v.s, 4 / v.s]); ctx.strokeRect(-4 / v.s, -4 / v.s, it.w + 8 / v.s, it.d + 8 / v.s); ctx.setLineDash([]);
+    ctx.beginPath(); ctx.arc(it.w + 4 / v.s, it.d + 4 / v.s, 9 / v.s, 0, 7); ctx.fillStyle = '#fff'; ctx.fill(); ctx.lineWidth = 3 / v.s; ctx.strokeStyle = col.sel; ctx.stroke(); }
   ctx.restore();
 }
 // Dør / vindue på en væg. at(d, k) giver skærmpunkt: d langs væggen, k udad fra væggens inderside.
@@ -1189,6 +1196,7 @@ function drawMark(ctx, k, v, col, num, sel, fs = 12, noLabel) {
     ctx.beginPath(); ctx.moveTo(x, y); ctx.arc(x, y, r * 3.6, a - .45, a + .45); ctx.closePath(); ctx.fillStyle = 'rgba(88,86,214,.22)'; ctx.fill();
   }
   const color = k.type === 'moist' ? moistColor(k.value) : MARKS[k.type][1];
+  if (k.type === 'kilde') { ctx.save(); ctx.strokeStyle = color; for (const [f, a] of [[1.6, .75], [2.25, .4]]) { ctx.globalAlpha = a; ctx.lineWidth = Math.max(1.5, r * .22); ctx.beginPath(); ctx.arc(x, y, r * f, 0, 7); ctx.stroke(); } ctx.restore(); }
   ctx.beginPath(); ctx.arc(x, y, r, 0, 7); ctx.fillStyle = color; ctx.fill(); ctx.lineWidth = sel ? 3 : 1.8; ctx.strokeStyle = sel ? col.sel : '#fff'; ctx.stroke();
   ctx.fillStyle = '#fff'; ctx.font = `700 ${fs * (String(num).length > 1 ? .62 : .78)}px ${FONT}`; ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.fillText(num, x, y + .5);
   if (k.type === 'moist') {
@@ -1202,8 +1210,9 @@ function drawMark(ctx, k, v, col, num, sel, fs = 12, noLabel) {
     if (t) {
       if (t.length > 28) t = t.slice(0, 27) + '…';
       ctx.font = `600 ${fs * .85}px ${FONT}`; ctx.textAlign = 'center'; ctx.textBaseline = 'top';
-      ctx.lineJoin = 'round'; ctx.lineWidth = 4; ctx.strokeStyle = col.canvas; ctx.strokeText(t, x, y + r + 4);
-      ctx.fillStyle = col.text; ctx.fillText(t, x, y + r + 4); ctx.textBaseline = 'middle';
+      const ty = y + r * (k.type === 'kilde' ? 2.25 : 1) + 4;
+      ctx.lineJoin = 'round'; ctx.lineWidth = 4; ctx.strokeStyle = col.canvas; ctx.strokeText(t, x, ty);
+      ctx.fillStyle = col.text; ctx.fillText(t, x, ty); ctx.textBaseline = 'middle';
     }
   }
 }
@@ -1466,9 +1475,10 @@ cv.addEventListener('pointerdown', e => {
   gest = { p0: p, w0: w, moved: false, v0: { ...view }, pan: e.button === 1 || e.button === 2 || spaceDown };
   if (!placing && !gest.pan) {
     let h = hitTest(p.x, p.y);
+    if (sel?.kind === 'item') { const c = itemCorner(sel.ref, 4 / view.s); if (Math.hypot(c.x - w.x, c.y - w.y) < 24 / view.s) h = { kind: 'itemsize', ref: sel.ref }; }
     if (sel?.kind === 'wall' && !sel.ref.grp) { for (const end of [1, 2]) { const ex = sel.ref['x' + end], ey = sel.ref['y' + end]; if (Math.hypot(ex - w.x, ey - w.y) < 22 / view.s) h = { kind: 'wallend', ref: sel.ref, end }; } }
     // I de andre værktøjer kan markeringer, inventar og det valgte stadig trækkes rundt
-    if (tool !== 'select' && h && !(h.kind === 'mark' || h.kind === 'item' || h.kind === 'wallend' || (sel && h.ref === sel.ref && h.kind === sel.kind && tool !== 'paint'))) h = null;
+    if (tool !== 'select' && h && !(h.kind === 'mark' || h.kind === 'item' || h.kind === 'itemsize' || h.kind === 'wallend' || (sel && h.ref === sel.ref && h.kind === sel.kind && tool !== 'paint'))) h = null;
     gest.hit = h;
     if (!h && tool === 'paint') gest.nw = nearestWall(w.x, w.y, 18);
     if (h) gest.start = JSON.parse(JSON.stringify(h.kind === 'roomwall' ? { x: h.ref.x, y: h.ref.y } : h.ref));
@@ -1508,10 +1518,14 @@ cv.addEventListener('pointermove', e => {
   }
   const h = gest.hit;
   if (!h) { view = { ...gest.v0, ox: gest.v0.ox + dx, oy: gest.v0.oy + dy }; drawPlan(); return; }
-  if (first) { snapUndo(); gest.undoTaken = true; sel = h.kind === 'wallend' ? { kind: 'wall', ref: h.ref } : h.kind === 'roomwall' ? { kind: 'room', ref: h.ref } : h; hideInspector(); }
+  if (first) { snapUndo(); gest.undoTaken = true; sel = h.kind === 'wallend' ? { kind: 'wall', ref: h.ref } : h.kind === 'itemsize' ? { kind: 'item', ref: h.ref } : h.kind === 'roomwall' ? { kind: 'room', ref: h.ref } : h; hideInspector(); }
   const st = gest.start, r5 = v => Math.round(v / 5) * 5;
   switch (h.kind) {
     case 'mark': case 'item': h.ref.x = r5(st.x + dwx); h.ref.y = r5(st.y + dwy); break;
+    case 'itemsize': { // øverste venstre hjørne står fast
+      const it = h.ref, a = (st.rot || 0) * Math.PI / 180, wx = gest.w0.x + dwx - st.x, wy = gest.w0.y + dwy - st.y, lx = wx * Math.cos(a) + wy * Math.sin(a), ly = -wx * Math.sin(a) + wy * Math.cos(a);
+      const nw = Math.max(10, r5(lx + st.w / 2)), nd = Math.max(10, r5(ly + st.d / 2)), ox = (nw - st.w) / 2, oy = (nd - st.d) / 2;
+      it.w = nw; it.d = nd; it.x = st.x + ox * Math.cos(a) - oy * Math.sin(a); it.y = st.y + ox * Math.sin(a) + oy * Math.cos(a); setHint(`${m(nw)} × ${m(nd)} m`); break; }
     case 'area': h.ref.x = r5(st.x + dwx); h.ref.y = r5(st.y + dwy); break;
     case 'room': case 'roomwall': moveRoom(h.ref, st.x + dwx, st.y + dwy); break;
     case 'wall': if (gest.grp) { const ddx = r5(dwx), ddy = r5(dwy); for (const { w: x, s } of gest.grp) { x.x1 = s.x1 + ddx; x.x2 = s.x2 + ddx; x.y1 = s.y1 + ddy; x.y2 = s.y2 + ddy; } break; } { const wl = h.ref; for (const k of ['x1', 'x2']) wl[k] = r5(st[k] + dwx); for (const k of ['y1', 'y2']) wl[k] = r5(st[k] + dwy); break; }
@@ -1642,14 +1656,42 @@ function openInsert() {
     else if (insCat === 'Skader og fotos') items = Object.entries(MARKS).map(([k, [n]]) => ({ k: 'mk:' + k, n }));
     else items = LIB[insCat].map(([k, n]) => ({ k: 'it:' + k, n }));
     return `${sheetHead('Indsæt')}<div class="sh-body"><div class="cats">${cats.map(c => `<button class="pill ${c === insCat ? 'on' : ''}" data-cat="${c}">${c}</button>`).join('')}</div>
+      <div class="group-f" style="margin:0 4px 10px">Tryk for at vælge, eller hold og træk ud på tegningen.</div>
       <div class="items">${items.map(i => `<button data-ins="${i.k}"><canvas width="96" height="96"></canvas>${esc(i.n)}</button>`).join('')}</div></div>`;
   };
   const paint = () => {
     $('#sheetBody').innerHTML = body(); bindSheetX();
     $$('[data-cat]').forEach(b => b.onclick = () => { insCat = b.dataset.cat; paint(); });
-    $$('[data-ins]').forEach(b => { iconFor(b.dataset.ins, b.querySelector('canvas')); b.onclick = () => startPlacing(b.dataset.ins); });
+    $$('[data-ins]').forEach(b => { iconFor(b.dataset.ins, b.querySelector('canvas')); b.onclick = () => { if (insDrag.justDropped) return; startPlacing(b.dataset.ins); }; bindInsDrag(b); });
   };
   openSheet(''); paint();
+}
+/* Hold (eller træk med mus) på et element i Indsæt og slip det på tegningen */
+const insDrag = { on: false, timer: 0, key: '', ghost: null, justDropped: false };
+document.addEventListener('touchmove', e => { if (insDrag.on) e.preventDefault(); }, { passive: false });
+function bindInsDrag(b) {
+  b.addEventListener('contextmenu', e => e.preventDefault());
+  b.addEventListener('pointerdown', e => {
+    const x0 = e.clientX, y0 = e.clientY, key = b.dataset.ins; if (key === 'ms:dim') return;
+    const begin = (x, y) => {
+      insDrag.on = true; insDrag.key = key; clearTimeout(insDrag.timer);
+      const g = document.createElement('img'); g.src = b.querySelector('canvas').toDataURL(); g.className = 'insghost'; document.body.appendChild(g); insDrag.ghost = g; mv(x, y);
+      navigator.vibrate?.(15); closeSheet(); setHint('Slip på tegningen');
+    };
+    const mv = (x, y) => { if (insDrag.ghost) insDrag.ghost.style.transform = `translate(${x - 32}px,${y - 32}px)`; };
+    const move = ev => { if (insDrag.on) { mv(ev.clientX, ev.clientY); return; }
+      if (Math.hypot(ev.clientX - x0, ev.clientY - y0) > 8) { if (ev.pointerType === 'mouse') begin(ev.clientX, ev.clientY); else { clearTimeout(insDrag.timer); done(); } } };
+    const up = ev => { const was = insDrag.on; done();
+      if (!was) return; insDrag.justDropped = true; setTimeout(() => insDrag.justDropped = false, 400);
+      const r = cv.getBoundingClientRect();
+      if (ev.type === 'pointerup' && ev.clientX >= r.left && ev.clientX <= r.right && ev.clientY >= r.top && ev.clientY <= r.bottom && document.elementFromPoint(ev.clientX, ev.clientY) === cv) {
+        startPlacing(key); if (placing) place(toW({ x: ev.clientX - r.left, y: ev.clientY - r.top }));
+      } else setHint('');
+    };
+    const done = () => { insDrag.on = false; clearTimeout(insDrag.timer); insDrag.ghost?.remove(); insDrag.ghost = null; document.removeEventListener('pointermove', move); document.removeEventListener('pointerup', up); document.removeEventListener('pointercancel', up); };
+    document.addEventListener('pointermove', move); document.addEventListener('pointerup', up); document.addEventListener('pointercancel', up);
+    if (e.pointerType !== 'mouse') insDrag.timer = setTimeout(() => begin(x0, y0), 280);
+  });
 }
 function iconFor(key, c) {
   const ctx = c.getContext('2d'), col = colors(); ctx.clearRect(0, 0, 96, 96);
@@ -1808,8 +1850,10 @@ matRow(r.mat) +
     case 'item':
       h = head(esc(ITEM[r.k]?.n || 'Inventar'), `${m(r.w)} × ${m(r.d)} m`, delBtn) +
         `<div class="fr"><label>Bredde</label><input id="iW" inputmode="decimal" value="${m(r.w)}"><label style="min-width:auto">Dybde</label><input id="iD" inputmode="decimal" value="${m(r.d)}"></div>
-        <div class="fr"><button class="ib" id="iRot">${ico('ROT')}Drej 90°</button></div>`;
-      after = () => { for (const [id, k] of [['#iW', 'w'], ['#iD', 'd']]) $(id).onchange = () => { const v = parseM($(id).value); if (v >= 5) { snapUndo(); r[k] = v; changed(); } showInspector(); }; $('#iRot').onclick = rotateSel; };
+        <div class="fr"><button class="ib solid" id="iDup">${ico('COPY')}Kopiér ved siden af</button><button class="ib" id="iRot">${ico('ROT')}Drej 90°</button></div>
+        <div class="group-f" style="margin:2px 2px 0">Træk i det blå hjørne for at ændre størrelsen.</div>`;
+      after = () => {
+        $('#iDup').onclick = () => { snapUndo(); const a = (r.rot || 0) * Math.PI / 180, n = { ...r, id: uid(), c: Date.now(), x: Math.round(r.x + r.w * Math.cos(a)), y: Math.round(r.y + r.w * Math.sin(a)) }; curFloor().items.push(n); sel = { kind: 'item', ref: n }; changed(); renderPlanUI(); drawPlan(); }; for (const [id, k] of [['#iW', 'w'], ['#iD', 'd']]) $(id).onchange = () => { const v = parseM($(id).value); if (v >= 5) { snapUndo(); r[k] = v; changed(); } showInspector(); }; $('#iRot').onclick = rotateSel; };
       break;
     case 'mark': {
       const nm = MARKS[r.type][0], n = dl.map.get(r.id);
