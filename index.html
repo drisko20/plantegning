@@ -1,8 +1,11 @@
 <!doctype html>
 <!--
   Plantegning – webapp til besigtigelser
-  Version 2.3.1 (16.12.2026)
+  Version 2.4.0 (16.12.2026)
   Ændringslog:
+  2.4.0  Ret rummets størrelse direkte på tegningen: vælg rummet og træk i de blå prikker på væggene.
+         Væg og Rum bliver ved med at tegne, til du dobbelttrykker et tomt sted. Flyt tegningen med to fingre
+         (PC: højre museknap, mellemrum + træk eller rullehjul).
   2.3.1  Skader og fotos får ikke automatisk nummer. Skriv selv et nummer i feltet "Nr.", hvis du vil.
   2.3.0  Hold og træk døre, vinduer, inventar og markeringer fra Indsæt ud på tegningen.
          Inventar: "Kopiér ved siden af" og træk i det blå hjørne for at ændre størrelse.
@@ -340,7 +343,7 @@ svg{display:block}
 <div class="toast" id="toast"></div>
 <script>
 'use strict';
-const VERSION = '2.3.1';
+const VERSION = '2.4.0';
 /* Fejllog: gemmes KUN lokalt (localStorage), sendes aldrig. Kun fejltekst + linje, ingen sagsdata. */
 const ERRK = 'plantegning.errlog';
 function errLog() { try { return JSON.parse(localStorage.getItem(ERRK) || '[]'); } catch { return []; } }
@@ -1099,6 +1102,23 @@ function badge(ctx, x, y, text, color, fs = 12) {
   ctx.strokeStyle = '#fff'; ctx.lineWidth = 2; ctx.stroke();
   ctx.fillStyle = '#fff'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.fillText(text, x, y + .5);
 }
+// Håndtag midt på hver væg, når et rum er valgt (bruges til at trække væggen ud/ind)
+function roomHandles(r) { const h = WALL / 2; return [['A', r.w / 2, -h], ['B', r.w + h, r.l / 2], ['C', r.w / 2, r.l + h], ['D', -h, r.l / 2]].map(([wl, x, y]) => ({ wl, ...rp(r, x, y) })); }
+// Træk væg wl til lokalt punkt (lx, ly) målt i rummets start-tilstand st. Modsatte væg står fast.
+function resizeRoom(r, st, wl, lx, ly) {
+  const MIN = 50, r1 = v => Math.round(v);
+  let w = st.w, l = st.l, fo, fn, sx = 0, sy = 0;
+  if (wl === 'B') { w = Math.max(MIN, r1(lx)); fo = fn = [0, 0]; }
+  if (wl === 'C') { l = Math.max(MIN, r1(ly)); fo = fn = [0, 0]; }
+  if (wl === 'D') { w = Math.max(MIN, r1(st.w - lx)); fo = [st.w, 0]; fn = [w, 0]; sx = w - st.w; }
+  if (wl === 'A') { l = Math.max(MIN, r1(st.l - ly)); fo = [0, st.l]; fn = [0, l]; sy = l - st.l; }
+  r.w = w; r.l = l; r.x = st.x; r.y = st.y;
+  const p1 = rp(st, fo[0], fo[1]), p2 = rp(r, fn[0], fn[1]); r.x += p1.x - p2.x; r.y += p1.y - p2.y;
+  // døre/vinduer og markerede stykker bliver siddende i forhold til den faste væg
+  const Lw = { A: w, C: w, B: l, D: l };
+  r.openings = st.openings.map(o => { const n = { ...o }, sh = (o.wall === 'A' || o.wall === 'C') ? sx : sy; n.pos = Math.max(0, Math.min(Lw[o.wall] - n.width, n.pos + sh)); return n; });
+  if (st.wallMarks) { r.wallMarks = {}; for (const [k, mk] of Object.entries(st.wallMarks)) { const n = { ...mk }, sh = (k[0] === 'A' || k[0] === 'C') ? sx : sy; if (n.from != null || n.len != null) n.from = Math.max(0, (n.from || 0) + sh); r.wallMarks[k] = n; } }
+}
 function drawRoom(ctx, r, v, col, opt = {}) {
   const S = p => ({ x: p.x * v.s + v.ox, y: p.y * v.s + v.oy });
   const P = (px, py) => S(rp(r, px, py));
@@ -1242,6 +1262,7 @@ function drawFloor(ctx, f, v, col, opt = {}) {
   for (const it of f.items) { const a = (it.rot || 0) % 180 === 90; LBL.push({ x: (it.x - (a ? it.d : it.w) / 2) * v.s + v.ox, y: (it.y - (a ? it.w : it.d) / 2) * v.s + v.oy, w: (a ? it.d : it.w) * v.s, h: (a ? it.w : it.d) * v.s }); }
   for (const r of f.rooms) { const ft = foot(r), nfs = Math.max(9, Math.min(opt.nameFs || 15, Math.min(ft.w, ft.h) * v.s / 5)), bw = Math.min(ft.w * v.s - 8, r.name.length * nfs * .62 + 8), bh = nfs * 2.6; LBL.push({ x: (ft.x + ft.w / 2) * v.s + v.ox - bw / 2, y: (ft.y + ft.h / 2) * v.s + v.oy - bh / 2, w: bw, h: bh }); }
   for (const r of f.rooms) drawRoom(ctx, r, v, col, { layer: 'top', fs: opt.fs, nameFs: opt.nameFs, selected: sel.ref === r && sel.kind === 'room', selWall: sel.ref === r && sel.kind === 'roomwall' ? sel.wl : null });
+  if (sel.kind === 'room' && sel.ref && f.rooms.includes(sel.ref)) for (const hd of roomHandles(sel.ref)) { const x = hd.x * v.s + v.ox, y = hd.y * v.s + v.oy; ctx.beginPath(); ctx.arc(x, y, 9, 0, 7); ctx.fillStyle = '#fff'; ctx.fill(); ctx.lineWidth = 3; ctx.strokeStyle = col.sel; ctx.stroke(); }
   for (const w of f.walls) { const ms = w.grp ? grpMaster(f, w) : null; drawWall(ctx, w, v, col, { selected: sel.ref === w || (!!w.grp && sel.kind === 'wall' && sel.ref?.grp === w.grp), fs: opt.fs, master: ms }); }
   // vægmateriale skrives langs væggen (inde i rummet / ved siden af væggen)
   { const fsz = (opt.fs || 12) * .9; ctx.font = `italic 500 ${fsz}px ${FONT}`; ctx.fillStyle = '#8e8e93'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
@@ -1287,7 +1308,7 @@ function fitView(b, W, H, margin = 20) { const s = Math.min((W - margin * 2) / b
 let view = null, sel = null, tool = 'select', placing = null, paintColor = PALETTE[0], paintMode = 'rect', wallMode = 'line', undoStack = [];
 const cv = $('#planCanvas');
 const TOOLS = [['select', 'Vælg', 'SELECT'], ['wall', 'Væg', 'WALL'], ['room', 'Rum', 'ROOM'], ['add', 'Indsæt', 'ADD'], ['paint', 'Farve', 'PAINT']];
-const HINTS = { select: 'Tryk for at vælge · træk for at flytte', wall: 'Træk for at tegne en væg', room: 'Træk for at tegne et rum', paint: 'Tryk eller træk på en væg eller gulvet', measure: 'Træk mellem to punkter for at måle' };
+const HINTS = { select: 'Tryk for at vælge · træk for at flytte', wall: 'Træk for at tegne vægge · dobbelttryk et tomt sted for at stoppe', room: 'Træk for at tegne rum · dobbelttryk et tomt sted for at stoppe', paint: 'Tryk eller træk på en væg eller gulvet', measure: 'Træk mellem to punkter for at måle' };
 function openPlan() { sel = null; undoStack = []; view = null; tool = 'select'; placing = null; push('scrPlan'); setTimeout(() => { sizePlan(); fit(); renderPlanUI(); }, 40); }
 function renderPlanUI() {
   if (!sag) return;
@@ -1476,10 +1497,11 @@ cv.addEventListener('pointerdown', e => {
   gest = { p0: p, w0: w, moved: false, v0: { ...view }, pan: e.button === 1 || e.button === 2 || spaceDown };
   if (!placing && !gest.pan) {
     let h = hitTest(p.x, p.y);
+    if (sel?.kind === 'room') for (const hd of roomHandles(sel.ref)) if (Math.hypot(hd.x - w.x, hd.y - w.y) < 24 / view.s) h = { kind: 'roomsize', ref: sel.ref, wl: hd.wl };
     if (sel?.kind === 'item') { const c = itemCorner(sel.ref, 4 / view.s); if (Math.hypot(c.x - w.x, c.y - w.y) < 24 / view.s) h = { kind: 'itemsize', ref: sel.ref }; }
     if (sel?.kind === 'wall' && !sel.ref.grp) { for (const end of [1, 2]) { const ex = sel.ref['x' + end], ey = sel.ref['y' + end]; if (Math.hypot(ex - w.x, ey - w.y) < 22 / view.s) h = { kind: 'wallend', ref: sel.ref, end }; } }
     // I de andre værktøjer kan markeringer, inventar og det valgte stadig trækkes rundt
-    if (tool !== 'select' && h && !(h.kind === 'mark' || h.kind === 'item' || h.kind === 'itemsize' || h.kind === 'wallend' || (sel && h.ref === sel.ref && h.kind === sel.kind && tool !== 'paint'))) h = null;
+    if (tool !== 'select' && h && !(h.kind === 'mark' || h.kind === 'item' || h.kind === 'itemsize' || h.kind === 'roomsize' || h.kind === 'wallend' || (sel && h.ref === sel.ref && h.kind === sel.kind && tool !== 'paint'))) h = null;
     gest.hit = h;
     if (!h && tool === 'paint') gest.nw = nearestWall(w.x, w.y, 18);
     if (h) gest.start = JSON.parse(JSON.stringify(h.kind === 'roomwall' ? { x: h.ref.x, y: h.ref.y } : h.ref));
@@ -1519,10 +1541,11 @@ cv.addEventListener('pointermove', e => {
   }
   const h = gest.hit;
   if (!h) { view = { ...gest.v0, ox: gest.v0.ox + dx, oy: gest.v0.oy + dy }; drawPlan(); return; }
-  if (first) { snapUndo(); gest.undoTaken = true; sel = h.kind === 'wallend' ? { kind: 'wall', ref: h.ref } : h.kind === 'itemsize' ? { kind: 'item', ref: h.ref } : h.kind === 'roomwall' ? { kind: 'room', ref: h.ref } : h; hideInspector(); }
+  if (first) { snapUndo(); gest.undoTaken = true; sel = h.kind === 'wallend' ? { kind: 'wall', ref: h.ref } : h.kind === 'itemsize' ? { kind: 'item', ref: h.ref } : h.kind === 'roomsize' ? { kind: 'room', ref: h.ref } : h.kind === 'roomwall' ? { kind: 'room', ref: h.ref } : h; hideInspector(); }
   const st = gest.start, r5 = v => Math.round(v / 5) * 5;
   switch (h.kind) {
     case 'mark': case 'item': h.ref.x = r5(st.x + dwx); h.ref.y = r5(st.y + dwy); break;
+    case 'roomsize': { const st2 = gest.start, L = toLocal(st2, gest.w0.x + dwx, gest.w0.y + dwy); resizeRoom(h.ref, st2, h.wl, L.x, L.y); setHint(`${m(h.ref.w)} × ${m(h.ref.l)} m`); break; }
     case 'itemsize': { // øverste venstre hjørne står fast
       const it = h.ref, a = (st.rot || 0) * Math.PI / 180, wx = gest.w0.x + dwx - st.x, wy = gest.w0.y + dwy - st.y, lx = wx * Math.cos(a) + wy * Math.sin(a), ly = -wx * Math.sin(a) + wy * Math.cos(a);
       const nw = Math.max(10, r5(lx + st.w / 2)), nd = Math.max(10, r5(ly + st.d / 2)), ox = (nw - st.w) / 2, oy = (nd - st.d) / 2;
@@ -1544,8 +1567,8 @@ function endPtr(e) {
   if (placing && !gest.moved) { place(w); gest = null; return; }
   if (draft) {
     const d = draft; draft = null;
-    if (d.type === 'wall' && Math.hypot(d.x2 - d.x1, d.y2 - d.y1) >= 20) { snapUndo(); const wl = { id: uid(), x1: d.x1, y1: d.y1, x2: d.x2, y2: d.y2, openings: [], mark: null, c: Date.now() }; f.walls.push(wl); sel = { kind: 'wall', ref: wl }; tool = 'select'; }
-    if (d.type === 'room' && d.w >= 50 && d.h >= 50) { snapUndo(); const r = addRoomAt({ x: d.x, y: d.y }, d.w, d.h); moveRoom(r, r.x, r.y); settleRoom(r); sel = { kind: 'room', ref: r }; tool = 'select'; }
+    if (d.type === 'wall' && Math.hypot(d.x2 - d.x1, d.y2 - d.y1) >= 20) { snapUndo(); const wl = { id: uid(), x1: d.x1, y1: d.y1, x2: d.x2, y2: d.y2, openings: [], mark: null, c: Date.now() }; f.walls.push(wl); sel = null; }
+    if (d.type === 'room' && d.w >= 50 && d.h >= 50) { snapUndo(); const r = addRoomAt({ x: d.x, y: d.y }, d.w, d.h); moveRoom(r, r.x, r.y); settleRoom(r); sel = null; }
     if (d.type === 'wseg' && Math.abs(d.t1 - d.t0) >= 10) {
       snapUndo(); const a = Math.max(0, Math.min(d.t0, d.t1)), b = Math.min(d.g.L, Math.max(d.t0, d.t1)), whole = a <= 5 && b >= d.g.L - 5;
       const nw = d.nw, ref = nw.wall || nw.room, kind = nw.wall ? 'wall' : 'roomwall', o = mkObj(ref, kind);
@@ -1560,7 +1583,7 @@ function endPtr(e) {
     if (d.type === 'fwall' && d.pts.length >= 2) {
       const last = d.pts.at(-1), e = snapPt(last[0], last[1]); d.pts[d.pts.length - 1] = [e.x, e.y];
       const pts = tidyStroke(d.pts), g = pts.length > 2 ? uid() : null; if (pts.length === 2) { const q = snapAngle(pts[0][0], pts[0][1], { x: pts[1][0], y: pts[1][1] }); pts[1] = [q.x, q.y]; } let tot = 0; for (let i = 1; i < pts.length; i++) tot += Math.hypot(pts[i][0] - pts[i - 1][0], pts[i][1] - pts[i - 1][1]);
-      if (tot >= 20) { snapUndo(); let first = null; for (let i = 1; i < pts.length; i++) { const wl = { id: uid(), x1: Math.round(pts[i - 1][0]), y1: Math.round(pts[i - 1][1]), x2: Math.round(pts[i][0]), y2: Math.round(pts[i][1]), openings: [], marks: {}, c: Date.now() }; if (g) wl.grp = g; f.walls.push(wl); first = first || wl; } sel = null; tool = 'select'; }
+      if (tot >= 20) { snapUndo(); let first = null; for (let i = 1; i < pts.length; i++) { const wl = { id: uid(), x1: Math.round(pts[i - 1][0]), y1: Math.round(pts[i - 1][1]), x2: Math.round(pts[i][0]), y2: Math.round(pts[i][1]), openings: [], marks: {}, c: Date.now() }; if (g) wl.grp = g; f.walls.push(wl); first = first || wl; } sel = null; }
     }
     if (d.type === 'free' && d.pts.length >= 3) {
       // forenkl stregen (min. 5 cm mellem punkter) og gem punkterne relativt til hjørnet
@@ -1572,8 +1595,14 @@ function endPtr(e) {
     if (d.type === 'area' && d.w >= 10 && d.h >= 10) { snapUndo(); const a = { id: uid(), x: d.x, y: d.y, w: d.w, h: d.h, color: paintColor, note: '', c: Date.now() }; f.areas.push(a); sel = { kind: 'area', ref: a }; }
     gest = null; changed(); renderPlanUI(); return;
   }
+  if (!gest.moved && (gest.hit?.kind === 'roomsize' || gest.hit?.kind === 'itemsize')) { gest = null; return; }
   if (!gest.moved) {
     const h = hitTest(p.x, p.y);
+    if ((tool === 'wall' || tool === 'room') && !h) {   // dobbelttryk på tomt sted = stop tegning
+      const now = Date.now(), lt = endPtr.lastTap;
+      if (lt && now - lt.t < 400 && Math.hypot(p.x - lt.x, p.y - lt.y) < 30) { endPtr.lastTap = null; tool = 'select'; sel = null; gest = null; renderPlanUI(); drawPlan(); return; }
+      endPtr.lastTap = { t: now, x: p.x, y: p.y };
+    }
     if (tool === 'paint' && h && (h.kind === 'roomwall' || (h.kind === 'wall' && !h.ref.dim) || h.kind === 'area')) {
       snapUndo();
       if (h.kind === 'area') h.ref.color = paintColor;
@@ -1801,7 +1830,8 @@ function showInspector() {
   switch (sel.kind) {
     case 'room':
       h = head(esc(r.name), `${m(r.w)} × ${m(r.l)} m · ${m2v(r.w * r.l)} m² · højde ${m(r.h || DEF_H)} m`) +
-        `<div class="fr"><label>Navn</label><input id="iName" value="${esc(r.name)}" placeholder="Fx Køkken" enterkeyhint="done"></div><div class="fr"><button class="ib solid" id="iEdit">${ico('EDIT')}Ret mål og døre</button><button class="ib" id="iRot">${ico('ROT')}Drej</button><button class="ib" id="iCopy">${ico('COPY')}Kopiér</button>${delBtn}</div>`;
+        `<div class="fr"><label>Navn</label><input id="iName" value="${esc(r.name)}" placeholder="Fx Køkken" enterkeyhint="done"></div><div class="fr"><button class="ib solid" id="iEdit">${ico('EDIT')}Ret mål og døre</button><button class="ib" id="iRot">${ico('ROT')}Drej</button><button class="ib" id="iCopy">${ico('COPY')}Kopiér</button>${delBtn}</div>
+        <div class="group-f" style="margin:2px 2px 0">Træk i de blå prikker på væggene for at ændre størrelsen.</div>`;
       after = () => { $('#iEdit').onclick = () => { room = r; renderRoom(); push('scrRoom'); }; $('#iRot').onclick = rotateSel; $('#iCopy').onclick = () => copyRoom(r); const nm = $('#iName'); nm.onchange = () => { const v = nm.value.trim(); if (v && v !== r.name) { snapUndo(); r.name = v; changed(); $('#insp .it').textContent = v; drawPlan(); } }; nm.onkeydown = e => { if (e.key === 'Enter') nm.blur(); }; };
       break;
     case 'roomwall': {
